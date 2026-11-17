@@ -97,6 +97,13 @@ assert.deepEqual(pdfFolders({ PI_LITERATURE_REVIEW_PDF_FOLDERS: `${papers}${proc
 // A folder the library reads on its own (lit-selection/ where pi was
 // started) can be taken out; adding it by hand brings it back.
 removePdfFolder(join(legacy, "lit-selection"));
+// Started inside a configured folder (or in it): the folder is still read
+// whole, not only the loose PDFs of the working directory.
+pdf(join(papers, "loose.pdf"));
+const neutral = libraryFiles(root, { cwd: join(tmp, "elsewhere"), folders: [papers] }).files.sort();
+assert.ok(neutral.length > 2);
+assert.deepEqual(libraryFiles(root, { cwd: papers, folders: [papers] }).files.sort(), neutral);
+assert.deepEqual(libraryFiles(root, { cwd: join(papers, "Rivers"), folders: [papers] }).files.sort(), neutral);
 assert.deepEqual(libraryFiles(root, { cwd: legacy, folders: [] }).dirs, [inboxDir(root)]);
 addPdfFolder(join(legacy, "lit-selection"));
 assert.ok(libraryFiles(root, { cwd: legacy, folders: [] }).dirs.includes(join(legacy, "lit-selection")));

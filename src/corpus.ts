@@ -18,7 +18,7 @@
 
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 
 import {
 	type BibliographyCut,
@@ -180,6 +180,11 @@ export interface LibrarySourceOptions {
 	ignored?: string[];
 }
 
+/** True when `dir` is `folder` or lies below it (both resolved). */
+function isWithin(dir: string, folder: string): boolean {
+	return dir === folder || dir.startsWith(folder.endsWith(sep) ? folder : folder + sep);
+}
+
 /** Every PDF of the library in source order (library.ts): legacy places
  * flat, the inbox flat, then the user's folders recursively. With the
  * folders that contributed (for display) and whether a cap cut a walk. */
@@ -194,9 +199,13 @@ export function libraryFiles(root: string, options: LibrarySourceOptions = {}): 
 		files.push(...found);
 	};
 	const ignored = new Set(options.ignored ?? ignoredFolders());
-	for (const dir of papersDirs(root, cwd)) if (!ignored.has(dir)) add(dir, flatPdfs(dir));
+	const folders = options.folders ?? pdfFolders();
+	// A legacy place inside a configured folder is read by that folder's
+	// recursive walk; reading it flat first would hide the rest of the folder.
+	const covered = (dir: string) => folders.some((folder) => isWithin(resolve(dir), resolve(folder)));
+	for (const dir of papersDirs(root, cwd)) if (!ignored.has(dir) && !covered(dir)) add(dir, flatPdfs(dir));
 	add(inboxDir(root), flatPdfs(inboxDir(root)));
-	for (const folder of options.folders ?? pdfFolders()) {
+	for (const folder of folders) {
 		if (dirs.includes(folder)) continue;
 		const walk = walkPdfs(folder);
 		if (walk.truncated) truncated.push(folder);
