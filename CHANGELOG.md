@@ -6,6 +6,12 @@ All notable changes to this package are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Browser: the handle at the right edge is shown whenever a library PDF
+  is in the panel and folds the PDF away and back (before, it appeared
+  only once the PDF was closed).
+
 ### Fixed
 
 - Library: when pi starts inside a configured PDF folder, the whole

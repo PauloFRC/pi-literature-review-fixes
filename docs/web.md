@@ -323,6 +323,7 @@ Question order and wording are fixed in `src/web/dialog.ts`; the model only prop
 | Download | The file shown (a diagram as SVG, a PDF under its name) |
 | New tab | The file on its own |
 | Close | Hides the panel |
+| Handle (right edge) | For a library PDF: folds the panel away and back; the PDF stays loaded. Hidden while the panel is enlarged |
 
 - PDFs open in the interface's own viewer (`static/pdfview.html`, pdf.js from `unpdf`): pages and text layer, zoom, fit width, page number. It jumps to the cited page and highlights the passage in every browser.
 - Synthesis reports are served with PDF links rewritten to `/pdf/<file>`; the file on disk keeps its `file://` links.

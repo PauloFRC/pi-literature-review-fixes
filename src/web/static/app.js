@@ -2830,12 +2830,27 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		state.panelClosedByUser = true;
 		shell.classList.add("no-report");
 	});
-	/** A PDF hidden with Close stays loaded in the panel: the handle at the
-	 * right edge shows it again (the notepad has no card to click). */
-	function syncPanelHandle() { $("btn-show-panel").hidden = !(shell.classList.contains("no-report") && panelPaperBase()); }
+	/** The handle at the right edge folds a library PDF away and back. A
+	 * folded PDF stays loaded in the panel (the notepad has no card to
+	 * click). Not shown while the panel is enlarged. */
+	const HANDLE_FOLD = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V7z"/><path d="M14 3v4h4"/><path d="M10 11l2.5 2.5L10 16"/></svg>';
+	const HANDLE_SHOW = $("btn-show-panel").innerHTML;
+	function syncPanelHandle() {
+		const button = $("btn-show-panel");
+		const folded = shell.classList.contains("no-report");
+		button.hidden = !panelPaperBase() || reportBox.classList.contains("popup");
+		if (button.classList.contains("open") === !folded) return;
+		button.classList.toggle("open", !folded);
+		button.innerHTML = folded ? HANDLE_SHOW : HANDLE_FOLD;
+		const label = folded ? "Show the PDF again" : "Fold the PDF away";
+		button.title = label;
+		button.setAttribute("aria-label", label);
+	}
 	function showPanelAgain() { state.panelClosedByUser = false; shell.classList.remove("no-report"); }
-	$("btn-show-panel").addEventListener("click", showPanelAgain);
+	function foldPanel() { state.panelClosedByUser = true; shell.classList.add("no-report"); }
+	$("btn-show-panel").addEventListener("click", () => (shell.classList.contains("no-report") ? showPanelAgain() : foldPanel()));
 	new MutationObserver(syncPanelHandle).observe(shell, { attributes: true, attributeFilter: ["class"] });
+	new MutationObserver(syncPanelHandle).observe(reportBox, { attributes: true, attributeFilter: ["class"] });
 	frame.addEventListener("load", () => {
 		const update = () => { const n = tickedInReport().length; $("ticked").textContent = n ? `${n} ticked` : ""; };
 		try { frame.contentDocument.addEventListener("change", update); } catch { /* same origin always */ }
