@@ -46,7 +46,7 @@ const TOOLS = [
 	["|"],
 	["clip", svg('<path d="M3 8.5A1.5 1.5 0 0 1 4.5 7h2.3l1.5-2.2h7.4L17.2 7h2.3A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/><circle cx="12" cy="13" r="3.4"/>'), "Clip from the PDF: drag a rectangle over the page (Esc cancels)"],
 	["cite", svg('<path d="M7 7h4v4c0 3-1.5 5-4 6M14 7h4v4c0 3-1.5 5-4 6"/>'), "Quote the text selected in the PDF, with its page"],
-	["facts", svg('<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="11" r="2"/><path d="M5.5 16c.6-1.6 1.7-2.4 3-2.4s2.4.8 3 2.4M14 9.5h4.5M14 12.5h4.5M14 15.5h3"/>', 1.6), "Insert the paper's details: title, authors, year, journal, DOI, citations"],
+	["facts", svg('<rect x="2" y="6.5" width="15.5" height="13" rx="2"/><circle cx="6.8" cy="12.1" r="1.8"/><path d="M4.1 16.9c.5-1.4 1.5-2.1 2.7-2.1s2.2.7 2.7 2.1M11.6 10.7h3.6M11.6 13.5h3.6M11.6 16.3h2.4M20.5 1.5v5M18 4h5"/>', 1.6), "Insert the paper's details: title, authors, year, journal, DOI, citations"],
 ];
 /** Shown while the caret is in a table. */
 const TABLE_TOOLS = [
@@ -694,8 +694,9 @@ export function createNotes(app) {
 		if (!link) return;
 		event.preventDefault();
 		const href = link.getAttribute("href");
-		const page = /^#page=(\d+)$/.exec(href);
-		if (page) app.showPage(note.base, Number(page[1]));
+		// "#pdf=<base>&page=N" (a collection's note) names the paper too.
+		const page = /^#(?:pdf=(.+)&)?page=(\d+)$/.exec(href);
+		if (page) app.showPage(page[1] || note.base, Number(page[2]));
 		else if ((event.ctrlKey || event.metaKey) && safeHref(href)) window.open(href, "_blank", "noopener");
 	});
 
@@ -856,7 +857,7 @@ export function createNotes(app) {
 		$("notes-tools").querySelector('[data-cmd="clip"]').classList.add("armed");
 		try {
 			const result = await viewer.clip();
-			if (result) await insertImage(result.blob, result.page, `${app.citeLabel(note.base)}, p. ${result.page}`, at);
+			if (result) await insertImage(result.blob, result.page, `${app.citeLabel(app.pdfBase(note.base))}, p. ${result.page}`, at);
 		} catch (error) {
 			app.toast(`The clip did not work: ${error.message}`);
 		} finally {
@@ -879,8 +880,10 @@ export function createNotes(app) {
 		commit();
 		const quote = document.createElement("blockquote");
 		const link = document.createElement("a");
-		link.href = `#page=${picked.page}`;
-		link.textContent = `${app.citeLabel(note.base)}, p. ${picked.page}`;
+		const shown = app.pdfBase(note.base);
+		// A collection's note names the paper in the link (several PDFs).
+		link.href = shown !== note.base ? `#pdf=${shown}&page=${picked.page}` : `#page=${picked.page}`;
+		link.textContent = `${app.citeLabel(shown)}, p. ${picked.page}`;
 		quote.append(document.createTextNode(`${picked.text} (`), link, document.createTextNode(")"));
 		insertBlock(quote);
 		changed();
@@ -890,11 +893,25 @@ export function createNotes(app) {
 	/** The paper's details as written in its info window (library record,
 	 * OpenAlex for journal and citations): one paragraph, a line each. */
 	async function insertFacts() {
-		const base = note.base;
+		const key = note.base;
 		const at = caretTextOffset();
-		let data;
-		try { data = await app.get(`${app.BASE}/api/paper?base=${encodeURIComponent(base)}`); } catch (error) { app.toast(error.message); return; }
-		if (note.base !== base) return;
+		// A collection's note gets one paragraph per paper.
+		const list = [];
+		for (const base of app.paperBases(key)) {
+			try { list.push(await app.get(`${app.BASE}/api/paper?base=${encodeURIComponent(base)}`)); } catch (error) { app.toast(error.message); return; }
+		}
+		if (note.base !== key || !list.length) return;
+		paper.focus();
+		if (at !== null) restoreCaret(at);
+		if (!paper.contains(getSelection().anchorNode)) placeCaret(paper.lastElementChild || paper, true);
+		for (const data of list) {
+			commit();
+			insertBlock(factsLine(data));
+			changed();
+		}
+		commit();
+	}
+	function factsLine(data) {
 		const p = data.paper;
 		const oa = data.openalex;
 		const line = document.createElement("p");
@@ -915,13 +932,7 @@ export function createNotes(app) {
 		if (p.doi) add("DOI", link(`https://doi.org/${p.doi}`, p.doi));
 		else if (p.arxiv_id) add("arXiv", link(`https://arxiv.org/abs/${p.arxiv_id}`, p.arxiv_id));
 		if (oa && oa.cited_by !== null && oa.cited_by !== undefined) add("Citations", `${oa.cited_by} (OpenAlex, as of ${String(data.checked || new Date().toISOString()).slice(0, 10)})`);
-		paper.focus();
-		if (at !== null) restoreCaret(at);
-		if (!paper.contains(getSelection().anchorNode)) placeCaret(paper.lastElementChild || paper, true);
-		commit();
-		insertBlock(line);
-		changed();
-		commit();
+		return line;
 	}
 
 	/* ---------------- AI corrector ---------------- */

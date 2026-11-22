@@ -5,13 +5,25 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { DialogState } from "./dialog.ts";
-import { clearConversations, deleteConversation, historyDir, listConversations, loadConversation, newConversationId, saveConversation, type StoredConversation } from "./history.ts";
+import { clearConversations, conversationFiles, deleteConversation, historyDir, listConversations, loadConversation, newConversationId, saveConversation, type StoredConversation } from "./history.ts";
 
 // ---- folder: next to the configuration file, env override wins ----
 assert.equal(historyDir("linux", {}, "/home/u"), "/home/u/.config/pi-literature-review/history");
 assert.equal(historyDir("linux", { XDG_CONFIG_HOME: "/cfg" }, "/home/u"), "/cfg/pi-literature-review/history");
 assert.equal(historyDir("win32", { APPDATA: "C:\\Users\\u\\AppData\\Roaming" }, "C:\\Users\\u"), join("C:\\Users\\u\\AppData\\Roaming", "pi-literature-review", "history"));
 assert.equal(historyDir("linux", { PI_LITERATURE_REVIEW_HISTORY: "/elsewhere/h" }, "/home/u"), "/elsewhere/h");
+
+// ---- a one-PDF chat: its paper, first question and question count ----
+{
+	const chat = { answers: { scope: ["lee2021"], questions: ["Which sensors?", "How accurate?"] }, messages: [] } as unknown as DialogState;
+	const files = conversationFiles(chat);
+	assert.equal(files.paper, "lee2021");
+	assert.equal(files.ask, "Which sensors?");
+	assert.equal(files.asks, 2);
+	const blank = conversationFiles({ answers: { scope: ["lee2021"] }, messages: [] } as unknown as DialogState);
+	assert.equal(blank.ask, undefined);
+	assert.equal(blank.asks, undefined);
+}
 
 // ---- ids: sortable, file-name safe ----
 const id = newConversationId(new Date("2026-10-28T11:32:05.123Z"));

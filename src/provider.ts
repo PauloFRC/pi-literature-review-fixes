@@ -12,8 +12,9 @@
  * rule lives in the engines).
  */
 
-import { chatModel, llmConfig, type ModelRole } from "./config.ts";
+import { chatModel, llmConfig, type ModelRole, notebookModel } from "./config.ts";
 import { createBackend, type LlmBackend, type LlmConfig } from "./llm.ts";
+import type { NotebookTarget } from "./web/nbrelay.ts";
 
 export interface GenerateCall {
 	system: string;
@@ -74,6 +75,9 @@ export interface ModelProvider {
 	/** Inside pi: the models pi can use ("provider/id"), offered as the
 	 * browser's own LLM choice. Absent for the endpoint provider. */
 	choices?(): Array<{ id: string; label: string; local: boolean }>;
+	/** Where the notebook's chat goes (the relay forwards there): the
+	 * "Coding Notebook LLM" of the Settings, else the LLM. Throws when none. */
+	notebookTarget?(): Promise<NotebookTarget>;
 }
 
 /** The configured llm backend as the provider (standalone way, and the
@@ -120,6 +124,17 @@ export function endpointProvider(fixed?: LlmConfig): ModelProvider {
 		wiring: () => {
 			const cfg = current();
 			return { backend: createBackend(cfg), explainModel: llm(cfg).model, reviewModel: cfg.generateModel };
+		},
+		// The notebook model runs on the LLM's server (Ollama and llama.cpp
+		// both answer the OpenAI chat API under /v1).
+		notebookTarget: async () => {
+			const cfg = current();
+			const role = llm(cfg);
+			const model = (fixed ? "" : notebookModel()) || role.model;
+			if (!model || !role.base) throw new Error("no model configured for the notebook (Settings)");
+			const v1 = `${role.base.replace(/\/+$/, "")}/v1`;
+			const headers: Record<string, string> = cfg.apiKey ? { authorization: `Bearer ${cfg.apiKey}` } : {};
+			return { kind: "openai", v1, headers, model, label: model, local: local(role.base) };
 		},
 	};
 }

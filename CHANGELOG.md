@@ -6,14 +6,63 @@ All notable changes to this package are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Paper notebooks: a marimo notebook per library paper beside its PDF
+  (notebook icon next to Chat and Notes, and on the paper's library
+  row). The setup window lists the paper's sections from the PDF; the
+  ticked method sections go with page numbers into the system message of
+  marimo's chat (switch on by default, changeable later), the notebook
+  itself starts with the paper's title, authors and DOI. Packages to
+  tick, optional AGENTS.md for terminal agents, several notebooks per
+  paper.
+- marimo's chat runs on the new "Coding Notebook LLM" (Settings) through a
+  relay in this package: one system message for strict chat templates,
+  thinking as the model server has it or switched in marimo's model
+  list ("LLM", "LLM (thinking on)", "LLM (thinking off)": fixed names,
+  so a model change in the Settings applies without a restart), online
+  keys stay here.
+- Linux: notebooks run in a bubblewrap sandbox (only the paper's
+  notebook folder writable); "Notebook sandbox" in the Settings.
+- Terminal button beside the view switch: a system terminal in the
+  paper's notebook folder, for agents such as Claude Code or pi.
+- Browser: a counter next to "Library" once papers are ticked, with a
+  clear button and a menu: AI paper chat, AI paper report, Open notes
+  editor, Open notebook.
+- Shared notes and notebooks over several papers: one folder per set of
+  papers, made on first open, found again by the same ticks. Clips and
+  quotes in a shared note name their paper; the notebook lists every
+  paper in the head cell and takes method sections from each.
+
 ### Changed
 
+- Browser: a tick in the library only selects. It no longer starts a
+  new chat or closes the PDF; the counter's menu says what happens
+  with the selection.
 - Browser: the handle at the right edge is shown whenever a library PDF
   is in the panel and folds the PDF away and back (before, it appeared
   only once the PDF was closed).
+- Browser: a library paper's buttons appear as a small bar just right
+  of the sidebar on hover, so the paper's title is no longer cut short.
+  They are the selection menu's four (AI paper chat, AI paper report,
+  notes, notebook); a green dot marks what the paper already has. A
+  notebook no longer keeps its icon beside the title. The full title shows only after
+  the pointer rests on a cut-off row for 1.5 s.
+- Browser: above a paper's chat, two buttons right of the title: a new
+  blank chat about the paper, and a list of its earlier chats (first
+  question, date, number of questions).
+- Browser: a chat, notes or a notebook over 2 to 8 selected papers opens
+  their PDFs on the right as tabs A, B ... (A shown). The chat's citation
+  marks and its report use the same letters, in the order of the choice.
+- Browser: with two or more papers ticked, the bar of a ticked paper
+  acts on the whole selection ("n selected"), and a comb at the
+  sidebar's edge links the ticked rows.
 
 ### Fixed
 
+- Browser: a new chat over several selected papers showed the title of
+  the PDF that was open before (and its handle at the right edge); a
+  new conversation now forgets the hidden PDF.
 - Library: when pi starts inside a configured PDF folder, the whole
   folder and its subfolders are read (before, only the PDFs lying
   directly in it).

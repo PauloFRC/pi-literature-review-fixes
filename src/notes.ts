@@ -6,11 +6,15 @@
  * A folder is named after the paper's library base. When the PDF is
  * renamed (new base), the note is found again by the DOI in its front
  * matter and its folder renamed.
+ *
+ * A collection's note (collections.ts) lives in the collection's own
+ * folder; the page names it "@<id>" (dir), which no paper folder starts with.
  */
 
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { collectionDir, collectionKey, type Collection, isCollectionKey } from "./collections.ts";
 import { type Block, blocksToHtml, escapeHtml, type NoteBackground, NOTE_BACKGROUNDS, noteToMarkdown, parseNote } from "./notemd.ts";
 
 export const NOTES_FILE = "notes.md";
@@ -35,6 +39,54 @@ export interface StoredNote {
 	markdown: string;
 	background: NoteBackground;
 	updated: string | null;
+}
+
+/** Where a note is kept: its folder, the name the page uses for it (in
+ * image addresses), its front matter and its title. */
+export interface NoteHome {
+	folder: string;
+	dir: string;
+	meta: Record<string, string>;
+	title: string;
+}
+
+/** The note of a collection: notes.md and img/ in the collection's folder. */
+export function collectionNoteHome(store: string, collection: Collection): NoteHome {
+	const folder = collectionDir(store, collection.id);
+	if (!folder) throw new Error("bad collection id");
+	return {
+		folder,
+		dir: collectionKey(collection.id),
+		meta: { collection: collection.id, name: collection.name, papers: collection.papers.map((paper) => paper.base).join("; ") },
+		title: collection.name,
+	};
+}
+
+/** The note in a home, or null when none was written yet. */
+export function readNoteIn(home: NoteHome): StoredNote | null {
+	let text: string;
+	try {
+		text = readFileSync(join(home.folder, NOTES_FILE), "utf8");
+	} catch {
+		return null;
+	}
+	const { meta, blocks } = parseNote(text);
+	const background = NOTE_BACKGROUNDS.includes(meta.background as NoteBackground) ? meta.background as NoteBackground : "blank";
+	return { dir: home.dir, markdown: noteToMarkdown({}, blocks), background, updated: meta.updated || null };
+}
+
+/** Save a note from the page into a home: the Markdown is parsed and
+ * written again in the canonical form, the front matter set from the home. */
+export function writeNoteIn(home: NoteHome, markdown: string, background: NoteBackground): { dir: string; updated: string } {
+	if (Buffer.byteLength(markdown) > NOTE_MAX_BYTES) throw new Error("note too large");
+	mkdirSync(home.folder, { recursive: true });
+	const { blocks } = parseNote(markdown);
+	const updated = new Date().toISOString();
+	const file = join(home.folder, NOTES_FILE);
+	const temp = `${file}.${process.pid}.tmp`;
+	writeFileSync(temp, noteToMarkdown({ ...home.meta, background, updated }, blocks));
+	renameSync(temp, file);
+	return { dir: home.dir, updated };
 }
 
 export function notesRoot(store: string): string {
@@ -83,31 +135,22 @@ export function findNoteDir(store: string, paper: PaperRef, liveBases?: Set<stri
 	return null;
 }
 
+/** The note home of a paper (its folder need not exist yet). */
+export function paperNoteHome(store: string, paper: PaperRef, liveBases?: Set<string>): NoteHome {
+	const dir = findNoteDir(store, paper, liveBases) ?? noteDirName(paper.base);
+	return { folder: join(notesRoot(store), dir), dir, meta: { paper: paper.base, doi: paper.doi ?? "", title: paper.title ?? "" }, title: paper.title || paper.base };
+}
+
 export function readNote(store: string, paper: PaperRef, liveBases?: Set<string>): StoredNote | null {
-	const dir = findNoteDir(store, paper, liveBases);
-	if (!dir) return null;
-	const text = readFileSync(join(notesRoot(store), dir, NOTES_FILE), "utf8");
-	const { meta, blocks } = parseNote(text);
-	const background = NOTE_BACKGROUNDS.includes(meta.background as NoteBackground) ? meta.background as NoteBackground : "blank";
-	return { dir, markdown: noteToMarkdown({}, blocks), background, updated: meta.updated || null };
+	if (!findNoteDir(store, paper, liveBases)) return null;
+	return readNoteIn(paperNoteHome(store, paper, liveBases));
 }
 
 /** Save a note from the page: its Markdown is parsed and written again in
  * the canonical form, with the front matter set here (paper, DOI and title
  * from the library, never from the page). Returns the folder name. */
 export function writeNote(store: string, paper: PaperRef, markdown: string, background: NoteBackground, liveBases?: Set<string>): { dir: string; updated: string } {
-	if (Buffer.byteLength(markdown) > NOTE_MAX_BYTES) throw new Error("note too large");
-	const dir = findNoteDir(store, paper, liveBases) ?? noteDirName(paper.base);
-	const folder = join(notesRoot(store), dir);
-	mkdirSync(folder, { recursive: true });
-	const { blocks } = parseNote(markdown);
-	const updated = new Date().toISOString();
-	const meta = { paper: paper.base, doi: paper.doi ?? "", title: paper.title ?? "", background, updated };
-	const file = join(folder, NOTES_FILE);
-	const temp = `${file}.${process.pid}.tmp`;
-	writeFileSync(temp, noteToMarkdown(meta, blocks));
-	renameSync(temp, file);
-	return { dir, updated };
+	return writeNoteIn(paperNoteHome(store, paper, liveBases), markdown, background);
 }
 
 const IMAGE_TYPES: Array<[string, (bytes: Buffer) => boolean]> = [
@@ -127,11 +170,15 @@ export function imageType(bytes: Buffer): string | null {
  * without page); the note folder is created when needed. Returns the path
  * the Markdown refers to ("img/p4-1.png"). */
 export function saveNoteImage(store: string, paper: PaperRef, bytes: Buffer, page: number | null, liveBases?: Set<string>): { dir: string; src: string } {
+	return saveNoteImageIn(paperNoteHome(store, paper, liveBases), bytes, page);
+}
+
+export function saveNoteImageIn(home: NoteHome, bytes: Buffer, page: number | null): { dir: string; src: string } {
 	if (bytes.length > NOTE_IMAGE_MAX_BYTES) throw new Error("image too large");
 	const type = imageType(bytes);
 	if (!type) throw new Error("not a PNG, JPEG, GIF or WebP image");
-	const dir = findNoteDir(store, paper, liveBases) ?? noteDirName(paper.base);
-	const folder = join(notesRoot(store), dir, NOTE_IMAGE_DIR);
+	const dir = home.dir;
+	const folder = join(home.folder, NOTE_IMAGE_DIR);
 	mkdirSync(folder, { recursive: true });
 	const stem = page && page > 0 ? `p${Math.floor(page)}` : "pasted";
 	let n = 1;
@@ -158,7 +205,9 @@ export function notedBases(store: string): string[] {
  * this module writes (no path tricks). */
 export function noteImagePath(store: string, dir: string, name: string): string | null {
 	if (!NOTE_IMAGE_NAME.test(name) || dir.includes("/") || dir.includes("\\") || dir.startsWith(".") || !dir) return null;
-	const file = join(notesRoot(store), dir, NOTE_IMAGE_DIR, name);
+	const home = isCollectionKey(dir) ? collectionDir(store, dir.slice(1)) : dir.startsWith("@") ? null : join(notesRoot(store), dir);
+	if (!home) return null;
+	const file = join(home, NOTE_IMAGE_DIR, name);
 	return existsSync(file) ? file : null;
 }
 
@@ -168,31 +217,41 @@ const IMAGE_MIME: Record<string, string> = { png: "image/png", jpg: "image/jpeg"
  * inside as data URLs; page links ("#page=N") become plain text, since
  * the PDF is not there. Null when the paper has no note. */
 export function exportNote(store: string, paper: PaperRef, format: "md" | "html", liveBases?: Set<string>): { name: string; type: string; body: string } | null {
-	const dir = findNoteDir(store, paper, liveBases);
-	if (!dir) return null;
-	const folder = join(notesRoot(store), dir);
-	const { meta, blocks } = parseNote(readFileSync(join(folder, NOTES_FILE), "utf8"));
+	if (!findNoteDir(store, paper, liveBases)) return null;
+	return exportNoteIn(paperNoteHome(store, paper, liveBases), format);
+}
+
+export function exportNoteIn(home: NoteHome, format: "md" | "html"): { name: string; type: string; body: string } | null {
+	const folder = home.folder;
+	let text: string;
+	try {
+		text = readFileSync(join(folder, NOTES_FILE), "utf8");
+	} catch {
+		return null;
+	}
+	const { meta, blocks } = parseNote(text);
 	const inline = (src: string): string => {
 		const name = /^img\/([^/]+)$/.exec(src);
-		const file = name ? noteImagePath(store, dir, name[1]) : null;
+		const file = name && NOTE_IMAGE_NAME.test(name[1]) && existsSync(join(folder, NOTE_IMAGE_DIR, name[1])) ? join(folder, NOTE_IMAGE_DIR, name[1]) : null;
 		if (!file) return src;
 		const type = IMAGE_MIME[file.toLowerCase().split(".").pop() ?? ""] ?? "application/octet-stream";
 		return `data:${type};base64,${readFileSync(file).toString("base64")}`;
 	};
 	const plainPages = (list: Block[]): Block[] => list.map((block) => {
-		const strip = (runs: Array<{ text: string; href?: string }>) => runs.map((run) => (run.href && /^#page=/.test(run.href) ? { ...run, href: undefined } : run));
+		const strip = (runs: Array<{ text: string; href?: string }>) => runs.map((run) => (run.href && /^#(page|pdf)=/.test(run.href) ? { ...run, href: undefined } : run));
 		if (block.t === "p" || block.t === "h" || block.t === "quote") return { ...block, c: strip(block.c) };
 		if (block.t === "ul" || block.t === "ol") return { ...block, items: block.items.map(strip) };
 		if (block.t === "table") return { ...block, rows: block.rows.map((row) => row.map(strip)) };
 		if (block.t === "img") return { ...block, page: undefined };
 		return block;
 	});
-	const stem = dir.replace(/-[0-9a-f]{8}$/, "");
+	const stem = home.dir.startsWith("@") ? (home.title.replace(/[^\p{L}\p{N} ._()-]+/gu, "_").trim() || "collection") : home.dir.replace(/-[0-9a-f]{8}$/, "");
 	if (format === "md") {
-		const body = noteToMarkdown({ paper: meta.paper ?? "", doi: meta.doi ?? "", title: meta.title ?? "", updated: meta.updated ?? "" }, plainPages(blocks).map((block) => (block.t === "img" ? { ...block, src: inline(block.src) } : block)));
+		const front: Record<string, string> = meta.collection ? { collection: meta.collection, name: meta.name ?? "", papers: meta.papers ?? "", updated: meta.updated ?? "" } : { paper: meta.paper ?? "", doi: meta.doi ?? "", title: meta.title ?? "", updated: meta.updated ?? "" };
+		const body = noteToMarkdown(front, plainPages(blocks).map((block) => (block.t === "img" ? { ...block, src: inline(block.src) } : block)));
 		return { name: `${stem} - notes.md`, type: "text/markdown; charset=utf-8", body };
 	}
-	const title = meta.title || paper.title || paper.base;
+	const title = meta.title || meta.name || home.title;
 	const doi = meta.doi ? `<a href="https://doi.org/${escapeHtml(meta.doi)}">https://doi.org/${escapeHtml(meta.doi)}</a>` : "";
 	const updated = meta.updated ? new Date(meta.updated).toISOString().slice(0, 10) : "";
 	const body = `<!doctype html>

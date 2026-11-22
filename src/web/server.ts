@@ -120,10 +120,16 @@ import {
 import { Indexer } from "./indexer.ts";
 import { type NoteBackground, NOTE_BACKGROUNDS } from "../notemd.ts";
 import { checkCorrection, PROOFREAD_MAX_CHARS, PROOFREAD_TIMEOUT_MS, type ProofreadMode, proofreadPrompt, systemFor } from "./proofread.ts";
-import { NOTE_IMAGE_DIR, NOTE_IMAGE_MAX_BYTES, NOTE_MAX_BYTES, exportNote, notedBases, noteDirName, notesRoot, noteImagePath, type PaperRef, readNote, saveNoteImage, writeNote } from "../notes.ts";
+import { NOTE_IMAGE_DIR, NOTE_IMAGE_MAX_BYTES, NOTE_MAX_BYTES, collectionNoteHome, exportNoteIn, notedBases, noteImagePath, type NoteHome, type PaperRef, paperNoteHome, readNote, readNoteIn, saveNoteImageIn, writeNoteIn } from "../notes.ts";
+import { type Collection, cleanMembers, COLLECTION_FILE, COLLECTION_NOTEBOOK_DIR, collectionDir, collectionKey, collectionsRoot, createCollection, deleteCollection, isCollectionKey, type LiveLibrary, listCollections, readCollection, updateCollection } from "../collections.ts";
 import { FILE_TYPES, indexSummary, listLibrary, listReports, listSearchRuns, listSessions, pdfFile, readRunPayload, safeName, searchCandidates, stageFile, stageOf } from "./files.ts";
 import { applyCardFilters, cardRows, describeCardFilters, hasCardFilters, parseCardFilters } from "./results.ts";
 import { revealFolder } from "./open.ts";
+import { checkTools, MarimoManager, openTerminal, uvPython } from "./marimo.ts";
+import { modelsList, relayChat, relayModelNames, sendRelayError } from "./nbrelay.ts";
+import { notebookBases, AGENTS_FILE, AGENTS_PARTS, type AgentsPart, agentsMarkdown, chosenPackages, collectionAgentsMarkdown, collectionHeadMarkdown, collectionMethodsText, collectionStem, ensureNotebookDir, findNotebookDir, headMarkdown, type HeadSection, isNotebookName, listNotebooks, methodsSystemText, nextNotebookName, notebookFolderBase, notebooksRoot, notebookStem, type NotebookPaper, PACKAGE_CHOICES, readLlmContext, setupNames, starterNotebookOf, withHeadMarkdown, writeLlmContext, type HeadFacts } from "../notebook.ts";
+import { type PaperOutline, paperOutline } from "../outline.ts";
+import { notebookModel, notebookSandbox } from "../config.ts";
 import { intakeFromForm, QUERY_BLOCK_MAX, QUERY_BLOCK_MIN, type SearchForm } from "./intake.ts";
 import { JobBusyError, type JobInfo, JobRunner } from "./jobs.ts";
 import { openSse, type SseConnection } from "./sse.ts";
@@ -1001,7 +1007,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 			: [];
 		// The current conversation's files come from its live state (the
 		// saved copy may lag behind by one change).
-		const files = (entry: { id: string; run?: string; report?: { name: string; url: string }; paper?: string }) => (entry.id === currentId ? conversationFiles(dialog) : { run: entry.run, report: entry.report, paper: entry.paper });
+		const files = (entry: { id: string; run?: string; report?: { name: string; url: string }; paper?: string; ask?: string; asks?: number }) => (entry.id === currentId ? conversationFiles(dialog) : { run: entry.run, report: entry.report, paper: entry.paper, ask: entry.ask, asks: entry.asks });
 		// Per search: whether its HTML report and PRISMA diagram exist yet
 		// (a click writes a missing one); only for this data folder.
 		const written = (run: string | undefined, home: string) => {
@@ -1012,8 +1018,8 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 		return {
 			history: [...live, ...conversations].map((entry) => {
 				const here = entry.root === root;
-				const { run, report, paper } = files(entry);
-				return { ...entry, run, report, paper, written: written(run, entry.root), current: entry.id === currentId, here, kind: entry.title.startsWith("Search:") ? "search" : "synthesis", running: entry.id === currentId ? busy(dialog) : Boolean(parked.get(entry.id) && busy((parked.get(entry.id) as Parked).dialog)) };
+				const { run, report, paper, ask, asks } = files(entry);
+				return { ...entry, run, report, paper, ask, asks, written: written(run, entry.root), current: entry.id === currentId, here, kind: entry.title.startsWith("Search:") ? "search" : "synthesis", running: entry.id === currentId ? busy(dialog) : Boolean(parked.get(entry.id) && busy((parked.get(entry.id) as Parked).dialog)) };
 			}),
 			skipped,
 			dir: historyRoot,
@@ -1214,6 +1220,45 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 		return { modelReachable, embeddingsReachable };
 	};
 
+	/** OpenAlex facts of a paper (journal, citations ...), cached 6 hours;
+	 * a single-work lookup costs no credits. */
+	const paperFacts = async (doi: string): Promise<{ openalex: WorkFacts | null; checked: string | null; error: string | null }> => {
+		if (!doi) return { openalex: null, checked: null, error: null };
+		let openalex: WorkFacts | null = null;
+		let error: string | null = null;
+		const cached = workFactsCache.get(doi.toLowerCase());
+		if (cached && Date.now() - cached.at < 6 * 3600_000) ({ facts: openalex } = cached);
+		else {
+			try {
+				openalex = await deps.workFacts(doi, AbortSignal.timeout(15_000));
+				workFactsCache.set(doi.toLowerCase(), { at: Date.now(), facts: openalex });
+			} catch (failure) {
+				error = errorMessage(failure);
+			}
+		}
+		const checked = new Date(workFactsCache.get(doi.toLowerCase())?.at ?? Date.now()).toISOString();
+		return { openalex, checked, error };
+	};
+	/** The notebook head's OpenAlex part (journal, citations); null when
+	 * OpenAlex is not reachable, so the head still gets the library details. */
+	const headFacts = async (doi: string): Promise<HeadFacts | null> => {
+		const { openalex, checked } = await paperFacts(doi);
+		return openalex ? { venue: openalex.venue || null, citations: openalex.cited_by, checked } : null;
+	};
+	/** The Coding Notebook LLM: name, local or not, whether a local server
+	 * answers (null = online or not probeable), own choice or the LLM. */
+	const notebookLlmStatus = async (): Promise<{ model: string | null; local?: boolean; reachable?: boolean | null; own?: boolean; error: string | null }> => {
+		if (!provider.notebookTarget) return { model: null, error: "this interface has no notebook model" };
+		let target;
+		try {
+			target = await provider.notebookTarget();
+		} catch (error) {
+			return { model: null, error: errorMessage(error) };
+		}
+		const reachable = target.kind === "openai" && target.local ? await deps.probe(target.v1, AbortSignal.timeout(1500)) : null;
+		return { model: target.label, local: target.local, reachable, own: Boolean(notebookModel()), error: null };
+	};
+
 	/** The three model rows of the Settings: what runs each role, where,
 	 * and whether a local server answers (null = remote, not probed). */
 	const modelRows = async () => {
@@ -1223,15 +1268,17 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 		const generateBase = cfg.generateBaseUrl || cfg.baseUrl;
 		const generation = configuredGenerateModel() || (status.kind === "endpoint" ? cfg.generateModel : "");
 		const embedBase = cfg.embedBaseUrl || cfg.baseUrl;
-		const [llmOk, generationOk, embedOk] = await Promise.all([
+		const [llmOk, generationOk, embedOk, notebook] = await Promise.all([
 			check(status.model ? status.baseUrl : null),
 			check(generation ? generateBase : null),
 			check(embedBase),
+			notebookLlmStatus(),
 		]);
 		return {
 			llm: { model: status.model, via: status.via, kind: status.kind, reachable: llmOk },
 			generation: { model: generation || null, base: generateBase, reachable: generation ? generationOk : llmOk },
 			embedding: { model: cfg.embedModel, base: embedBase, reachable: embedOk },
+			notebook,
 		};
 	};
 
@@ -1292,6 +1339,214 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 		const doi = entry.doi || (entry.arxiv_id ? `10.48550/arxiv.${entry.arxiv_id}` : "");
 		return { paper: { base: entry.base, doi, title: entry.title ?? "" }, live: new Set(papers.map((candidate) => candidate.base)) };
 	};
+	/** The library as collections.ts sees it (bases, bases by DOI). */
+	const liveLibrary = (): LiveLibrary => {
+		const papers = listLibrary(root, cwd, deps.matchLibrary(root)).papers;
+		const byDoi = new Map<string, string>();
+		for (const paper of papers) {
+			const doi = paper.doi || (paper.arxiv_id ? `10.48550/arxiv.${paper.arxiv_id}` : "");
+			if (doi) byDoi.set(doi.toLowerCase(), paper.base);
+		}
+		return { bases: new Set(papers.map((paper) => paper.base)), byDoi };
+	};
+	/** A collection by its key "@<id>" (404 when there is none). */
+	const collectionOf = (key: string): Collection => {
+		const collection = isCollectionKey(key) ? readCollection(root, key.slice(1), liveLibrary()) : null;
+		if (!collection) throw new HttpError(404, "no such collection");
+		return collection;
+	};
+	/** Where the note of a paper base or a collection key "@<id>" lives. */
+	const noteHome = (key: string): NoteHome => {
+		if (key.startsWith("@")) return collectionNoteHome(root, collectionOf(key));
+		const { paper, live } = notePaper(key);
+		return paperNoteHome(root, paper, live);
+	};
+	/** A collection's notebook folder (absolute; it may not exist yet). */
+	const collectionNotebookFolder = (collection: Collection): string => join(collectionDir(root, collection.id)!, COLLECTION_NOTEBOOK_DIR);
+	/** A collection as the page lists it: key, name, member bases, what it holds. */
+	const collectionView = (collection: Collection) => {
+		const folder = collectionDir(root, collection.id)!;
+		const nbFolder = collectionNotebookFolder(collection);
+		return {
+			key: collectionKey(collection.id),
+			id: collection.id,
+			name: collection.name,
+			papers: collection.papers.map((paper) => paper.base),
+			notes: existsSync(join(folder, "notes.md")),
+			notebooks: listNotebooks(nbFolder).length,
+			created: collection.created,
+			updated: collection.updated,
+		};
+	};
+	/** Members from a request: library papers only, DOI and title from the library. */
+	const collectionMembers = (list: unknown): Array<{ base: string; doi?: string; title?: string }> => {
+		const wanted = Array.isArray(list) ? list.filter((base): base is string => typeof base === "string") : [];
+		const papers = new Map(listLibrary(root, cwd, deps.matchLibrary(root)).papers.map((paper) => [paper.base, paper]));
+		return cleanMembers(wanted.map((base) => papers.get(base)).filter((paper) => paper !== undefined).map((paper) => ({
+			base: paper.base,
+			doi: paper.doi || (paper.arxiv_id ? `10.48550/arxiv.${paper.arxiv_id}` : ""),
+			title: paper.title ?? "",
+		})));
+	};
+
+	/* ---------------- paper notebooks (marimo; notebook.ts, marimo.ts) ---------------- */
+
+	const marimo = new MarimoManager({
+		store: root,
+		relayUrl: (key) => `http://127.0.0.1:${port}/nb-llm/${key}/v1`,
+		modelNames: async () => relayModelNames(),
+		sandbox: () => notebookSandbox(),
+	});
+	/** Outline per PDF, until the file changes. */
+	const outlineCache = new Map<string, { mtime: number; outline: PaperOutline }>();
+	const outlineOf = async (file: string): Promise<PaperOutline> => {
+		const mtime = statSync(file).mtimeMs;
+		const cached = outlineCache.get(file);
+		if (cached && cached.mtime === mtime) return cached.outline;
+		const outline = await paperOutline(file);
+		outlineCache.set(file, { mtime, outline });
+		return outline;
+	};
+	let pythonMinor: Promise<string> | null = null;
+	/** The library paper behind a notebook request, with its folder. */
+	const notebookPaper = (base: string): { paper: PaperRef; live: Set<string>; nb: NotebookPaper; folder: string | null } => {
+		const papers = listLibrary(root, cwd, deps.matchLibrary(root)).papers;
+		const entry = papers.find((candidate) => candidate.base === base);
+		if (!entry) throw new HttpError(404, "this PDF is not in the library");
+		const doi = entry.doi || (entry.arxiv_id ? `10.48550/arxiv.${entry.arxiv_id}` : "");
+		const paper: PaperRef = { base: entry.base, doi, title: entry.title ?? "" };
+		const live = new Set(papers.map((candidate) => candidate.base));
+		const dir = findNotebookDir(root, paper, live);
+		const nb: NotebookPaper = { base: entry.base, title: entry.title ?? "", authors: entry.authors ?? [], year: entry.year ?? null, doi, pdf: entry.file };
+		return { paper, live, nb, folder: dir ? join(notebooksRoot(root), dir) : null };
+	};
+	/** What a notebook belongs to: one library paper (key = its base) or a
+	 * collection (key = "@<id>") with all its papers. */
+	interface NotebookSubject {
+		key: string;
+		collection: Collection | null;
+		papers: NotebookPaper[];
+		/** The notebook folder when it exists. */
+		folder: string | null;
+		/** The notebook folder, created when missing. */
+		ensure: () => string;
+		stem: string;
+		note: () => string | null;
+		head: () => Promise<string>;
+	}
+	const notebookSubject = (key: string): NotebookSubject => {
+		if (key.startsWith("@")) {
+			const collection = collectionOf(key);
+			const library = new Map(listLibrary(root, cwd, deps.matchLibrary(root)).papers.map((paper) => [paper.base, paper]));
+			const papers: NotebookPaper[] = collection.papers.map((member) => library.get(member.base)).filter((entry) => entry !== undefined).map((entry) => ({
+				base: entry.base,
+				title: entry.title ?? "",
+				authors: entry.authors ?? [],
+				year: entry.year ?? null,
+				doi: entry.doi || (entry.arxiv_id ? `10.48550/arxiv.${entry.arxiv_id}` : ""),
+				pdf: entry.file,
+			}));
+			if (!papers.length) throw new HttpError(404, "none of this collection's papers is in the library");
+			const folder = collectionNotebookFolder(collection);
+			return {
+				key,
+				collection,
+				papers,
+				folder: existsSync(folder) ? folder : null,
+				ensure: () => { mkdirSync(folder, { recursive: true }); return folder; },
+				stem: collectionStem(collection.name),
+				note: () => readNoteIn(collectionNoteHome(root, collection))?.markdown ?? null,
+				head: async () => collectionHeadMarkdown(collection.name, await Promise.all(papers.map(async (paper) => ({ paper, facts: await headFacts(paper.doi) })))),
+			};
+		}
+		const { paper, live, nb, folder } = notebookPaper(key);
+		return {
+			key,
+			collection: null,
+			papers: [nb],
+			folder,
+			ensure: () => ensureNotebookDir(root, paper, live),
+			stem: notebookStem(nb),
+			note: () => readNote(root, paper, live)?.markdown ?? null,
+			head: async () => headMarkdown(nb, await headFacts(nb.doi)),
+		};
+	};
+	/** The ticked sections of a subject from a request: a list of outline
+	 * ids for a paper, { base: ids } for a collection. */
+	const chosenSectionsOf = async (subject: NotebookSubject, raw: unknown): Promise<Array<{ paper: NotebookPaper; sections: HeadSection[] }>> => {
+		if (!subject.collection) return [{ paper: subject.papers[0], sections: await chosenSections(subject.papers[0].pdf, raw) }];
+		const byBase = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+		return Promise.all(subject.papers.map(async (paper) => ({ paper, sections: await chosenSections(paper.pdf, byBase[paper.base]) })));
+	};
+	/** Save a subject's choice for marimo's chat (see saveLlmContext). */
+	const saveSubjectContext = async (subject: NotebookSubject, folder: string, body: Record<string, unknown>): Promise<void> => {
+		if (!subject.collection) return saveLlmContext(folder, subject.papers[0].pdf, body);
+		const byBase = body.sections && typeof body.sections === "object" && !Array.isArray(body.sections) ? body.sections as Record<string, unknown> : {};
+		const papers = await Promise.all(subject.papers.map(async (paper) => {
+			const wanted = new Set(Array.isArray(byBase[paper.base]) ? (byBase[paper.base] as unknown[]).filter((id): id is string => typeof id === "string") : []);
+			const sections = wanted.size ? (await outlineOf(paper.pdf)).sections.filter((section) => wanted.has(section.id)).map(({ id, title }) => ({ id, title })) : [];
+			return { base: paper.base, sections };
+		}));
+		writeLlmContext(folder, { methods: body.methods !== false, sections: [], papers });
+	};
+	/** The saved sections of one paper, as the outline has them now (a
+	 * changed outline drops a section instead of sending another). */
+	const savedSections = async (pdf: string, saved: { id: string; title: string }[]): Promise<HeadSection[]> => {
+		if (!saved.length) return [];
+		const outline = await outlineOf(pdf);
+		return saved
+			.map((entry) => outline.sections.find((section) => section.id === entry.id && section.title === entry.title))
+			.filter((section): section is NonNullable<typeof section> => Boolean(section))
+			.map(({ title, page, text }) => ({ title, page, text }));
+	};
+	/** The ticked sections (ids of the outline) with their text. */
+	const chosenSections = async (pdf: string, ids: unknown): Promise<HeadSection[]> => {
+		const wanted = new Set(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : []);
+		if (!wanted.size) return [];
+		const outline = await outlineOf(pdf);
+		return outline.sections.filter((section) => wanted.has(section.id)).map(({ title, page, text }) => ({ title, page, text }));
+	};
+	/** The folder's saved choice for marimo's chat from a request body:
+	 * on/off plus the ticked outline ids with their titles. */
+	const saveLlmContext = async (folder: string, pdf: string, body: Record<string, unknown>): Promise<void> => {
+		const wanted = new Set(Array.isArray(body.sections) ? body.sections.filter((id): id is string => typeof id === "string") : []);
+		const sections = wanted.size ? (await outlineOf(pdf)).sections.filter((section) => wanted.has(section.id)).map(({ id, title }) => ({ id, title })) : [];
+		writeLlmContext(folder, { methods: body.methods !== false, sections });
+	};
+	/** What the relay appends to the system message of a notebook folder's
+	 * chat: the ticked method sections when switched on, else "". Read
+	 * anew on every request, so a change applies to the next message. */
+	const methodsFor = async (folder: string): Promise<string> => {
+		const context = readLlmContext(folder);
+		if (!context || !context.methods) return "";
+		// A collection's notebook folder: <store>/collections/<id>/notebook.
+		if (dirname(dirname(folder)) === collectionsRoot(root) && basename(folder) === COLLECTION_NOTEBOOK_DIR) {
+			const id = basename(dirname(folder));
+			if (!existsSync(join(dirname(folder), COLLECTION_FILE)) || !context.papers) return "";
+			const subject = notebookSubject(collectionKey(id));
+			const items = await Promise.all(subject.papers.map(async (paper) => ({ paper, sections: await savedSections(paper.pdf, context.papers!.find((entry) => entry.base === paper.base)?.sections ?? []) })));
+			return collectionMethodsText(subject.collection!.name, items);
+		}
+		if (!context.sections.length) return "";
+		const base = notebookFolderBase(folder);
+		if (!base) return "";
+		const { nb } = notebookPaper(base);
+		return methodsSystemText(nb, await savedSections(nb.pdf, context.sections));
+	};
+	const agentsParts = (value: unknown): AgentsPart[] => (Array.isArray(value) ? value.filter((part): part is AgentsPart => (AGENTS_PARTS as readonly string[]).includes(part as string)) : []);
+	/** AGENTS.md of a subject (a paper's or a collection's). */
+	const agentsText = async (subject: NotebookSubject, notebook: string, sections: unknown, parts: AgentsPart[]): Promise<string> => {
+		const chosen = await chosenSectionsOf(subject, sections);
+		if (subject.collection) return collectionAgentsMarkdown({ name: subject.collection.name, notebook, papers: chosen, note: subject.note(), parts });
+		return agentsMarkdown({ paper: subject.papers[0], notebook, sections: chosen[0].sections, note: subject.note(), parts });
+	};
+	const notebookFileOf = (folder: string | null, name: unknown): string => {
+		if (!folder || typeof name !== "string" || !isNotebookName(name) || !existsSync(join(folder, name))) throw new HttpError(404, "no such notebook");
+		return name;
+	};
+	const notebookUnavailable = (): void => {
+		if (options.demo) throw new HttpError(409, "notebooks need the installed version");
+	};
 
 	/* ---------------- routes ---------------- */
 
@@ -1301,6 +1556,36 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 		const method = req.method ?? "GET";
 
 		if (!hostAllowed(req.headers.host, port)) throw new HttpError(403, "unexpected Host header");
+
+		// The notebook relay: marimo's chat reaches the model here, with the
+		// per-process key in the path (marimo has no cookie of ours).
+		if (path.startsWith("/nb-llm/")) {
+			const [key, version, ...rest] = path.slice("/nb-llm/".length).split("/");
+			const session = key ? marimo.byKey(key) : undefined;
+			if (!session || version !== "v1") return sendRelayError(res, 401, "unknown notebook key");
+			const endpoint = rest.join("/");
+			if (!provider.notebookTarget) return sendRelayError(res, 409, "no notebook model");
+			let target;
+			try {
+				target = await provider.notebookTarget();
+			} catch (error) {
+				return sendRelayError(res, 409, errorMessage(error));
+			}
+			if (method === "GET" && endpoint === "models") return json(res, 200, modelsList(relayModelNames()));
+			if (method === "POST" && endpoint === "chat/completions") {
+				const body = (await readBody(req, 30_000_000)) as Record<string, unknown>;
+				const abort = new AbortController();
+				res.on("close", () => abort.abort());
+				let extra = "";
+				try {
+					extra = await methodsFor(session.folder);
+				} catch {
+					// the paper left the library or its PDF is unreadable: chat without the sections
+				}
+				return relayChat(body, target, res, abort.signal, extra);
+			}
+			return sendRelayError(res, 404, "not supported by the notebook relay");
+		}
 
 		// Token: first visit with ?token= sets the cookie and redirects to
 		// the clean address; afterwards the cookie (or a bearer header) counts.
@@ -1489,49 +1774,187 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 			const paper = listLibrary(root, cwd, deps.matchLibrary(root)).papers.find((entry) => entry.base === base);
 			if (!paper) throw new HttpError(404, "this PDF is not in the library");
 			const doi = paper.doi || (paper.arxiv_id ? `10.48550/arxiv.${paper.arxiv_id}` : "");
-			let openalex: WorkFacts | null = null;
-			let checked: string | null = null;
-			let error: string | null = null;
-			if (doi) {
-				const cached = workFactsCache.get(doi.toLowerCase());
-				if (cached && Date.now() - cached.at < 6 * 3600_000) ({ facts: openalex } = cached);
-				else {
-					try {
-						openalex = await deps.workFacts(doi, AbortSignal.timeout(15_000));
-						workFactsCache.set(doi.toLowerCase(), { at: Date.now(), facts: openalex });
-					} catch (failure) {
-						error = errorMessage(failure);
-					}
-				}
-				checked = new Date(workFactsCache.get(doi.toLowerCase())?.at ?? Date.now()).toISOString();
-			}
+			const { openalex, checked, error } = await paperFacts(doi);
 			return json(res, 200, { paper: { ...paper, pdfUrl: pdfHref(paper.file) }, openalex, checked, error, embeddingModel: llmConfig().embedModel });
 		}
 		/* ---- paper notes (one per library paper; notes.ts) ---- */
+		// "base" is a library paper's base, or "@<id>" for a collection's note.
 		if (route === "GET /api/notes") {
-			const { paper, live } = notePaper(url.searchParams.get("base") ?? "");
-			const note = readNote(root, paper, live);
-			const dir = note ? note.dir : noteDirName(paper.base);
-			return json(res, 200, { base: paper.base, dir, folder: join(notesRoot(root), dir), note });
+			const key = url.searchParams.get("base") ?? "";
+			const home = noteHome(key);
+			return json(res, 200, { base: key, dir: home.dir, folder: home.folder, note: readNoteIn(home) });
 		}
 		if (route === "PUT /api/notes") {
 			const body = (await readBody(req, NOTE_MAX_BYTES + 10_000)) as Record<string, unknown>;
-			const { paper, live } = notePaper(typeof body.base === "string" ? body.base : "");
+			const home = noteHome(typeof body.base === "string" ? body.base : "");
 			if (typeof body.markdown !== "string") throw new HttpError(400, "markdown missing");
 			const background = NOTE_BACKGROUNDS.includes(body.background as NoteBackground) ? body.background as NoteBackground : "blank";
-			return json(res, 200, writeNote(root, paper, body.markdown, background, live));
+			return json(res, 200, writeNoteIn(home, body.markdown, background));
 		}
 		if (route === "POST /api/notes/image") {
-			const { paper, live } = notePaper(url.searchParams.get("base") ?? "");
+			const home = noteHome(url.searchParams.get("base") ?? "");
 			const page = Number(url.searchParams.get("page"));
 			const bytes = await readRawBody(req, NOTE_IMAGE_MAX_BYTES);
 			try {
-				return json(res, 200, saveNoteImage(root, paper, bytes, Number.isInteger(page) && page > 0 ? page : null, live));
+				return json(res, 200, saveNoteImageIn(home, bytes, Number.isInteger(page) && page > 0 ? page : null));
 			} catch (error) {
 				throw new HttpError(400, errorMessage(error));
 			}
 		}
 		if (route === "GET /api/notes/list") return json(res, 200, { bases: notedBases(root) });
+		/* ---- collections (named sets of papers with notes and notebooks; collections.ts) ---- */
+		if (route === "GET /api/collections") return json(res, 200, { collections: listCollections(root, liveLibrary()).map(collectionView) });
+		if (route === "POST /api/collections") {
+			const body = (await readBody(req)) as Record<string, unknown>;
+			const papers = collectionMembers(body.papers);
+			if (!papers.length) throw new HttpError(400, "pick at least one paper of the library");
+			try {
+				return json(res, 200, { collection: collectionView(createCollection(root, typeof body.name === "string" ? body.name : "", papers, new Date(), typeof body.stem === "string" ? body.stem : undefined)) });
+			} catch (error) {
+				throw new HttpError(400, errorMessage(error));
+			}
+		}
+		if (route === "POST /api/collections/update") {
+			const body = (await readBody(req)) as Record<string, unknown>;
+			const collection = collectionOf(typeof body.key === "string" ? body.key : "");
+			const papers = body.papers === undefined ? undefined : collectionMembers(body.papers);
+			if (papers && !papers.length) throw new HttpError(400, "pick at least one paper of the library");
+			try {
+				return json(res, 200, { collection: collectionView(updateCollection(root, collection.id, { ...(typeof body.name === "string" ? { name: body.name } : {}), ...(papers ? { papers } : {}) })) });
+			} catch (error) {
+				throw new HttpError(400, errorMessage(error));
+			}
+		}
+		if (route === "POST /api/collections/delete") {
+			const body = (await readBody(req)) as Record<string, unknown>;
+			const collection = collectionOf(typeof body.key === "string" ? body.key : "");
+			// A running notebook of the collection is stopped first.
+			marimo.stopFolder(collectionNotebookFolder(collection));
+			return json(res, 200, { ok: deleteCollection(root, collection.id) });
+		}
+		/* ---- paper notebooks (marimo; notebook.ts, marimo.ts, nbrelay.ts) ---- */
+		// "base" is a library paper's base, or "@<id>" for a collection.
+		if (route === "GET /api/notebook") {
+			const subject = notebookSubject(url.searchParams.get("base") ?? "");
+			const folder = subject.folder;
+			const tools = options.demo ? { uv: null, sandbox: false, platform: process.platform } : await checkTools();
+			const running = folder ? marimo.running(folder) : [];
+			return json(res, 200, {
+				base: subject.key,
+				folder,
+				notebooks: folder ? listNotebooks(folder).map((file) => ({ ...file, running: running.includes(file.name) })) : [],
+				agents: folder ? existsSync(join(folder, AGENTS_FILE)) : false,
+				llm: folder ? readLlmContext(folder) : null,
+				stem: subject.stem,
+				...(subject.collection ? { collection: { name: subject.collection.name, papers: subject.papers.map((paper) => paper.base) } } : {}),
+				tools,
+				sandbox: notebookSandbox(),
+				packages: PACKAGE_CHOICES.map(({ id, preset }) => ({ id, preset })),
+				agentsParts: AGENTS_PARTS,
+				demo: Boolean(options.demo),
+			});
+		}
+		// The model behind marimo's "LLM" entries, for the dot in the
+		// notebook head.
+		if (route === "GET /api/notebook/llm") return json(res, 200, await notebookLlmStatus());
+		// The outline of the subject's paper (&paper=<base> picks one paper of a collection).
+		if (route === "GET /api/notebook/outline") {
+			notebookUnavailable();
+			const subject = notebookSubject(url.searchParams.get("base") ?? "");
+			const wanted = url.searchParams.get("paper");
+			const paper = wanted ? subject.papers.find((entry) => entry.base === wanted) : subject.papers[0];
+			if (!paper) throw new HttpError(404, "this paper is not part of the collection");
+			try {
+				const outline = await outlineOf(paper.pdf);
+				return json(res, 200, { kind: outline.kind, sections: outline.sections.map(({ id, title, level, page, words, preselect }) => ({ id, title, level, page, words, preselect })) });
+			} catch (error) {
+				throw new HttpError(422, `could not read the PDF's text: ${errorMessage(error)}`);
+			}
+		}
+		if (route === "POST /api/notebook/agents-preview") {
+			notebookUnavailable();
+			const body = (await readBody(req)) as Record<string, unknown>;
+			const subject = notebookSubject(typeof body.base === "string" ? body.base : "");
+			const name = (subject.folder ? listNotebooks(subject.folder)[0]?.name : undefined) ?? `${subject.stem}.py`;
+			return json(res, 200, { text: await agentsText(subject, name, body.sections, agentsParts(body.parts)) });
+		}
+		if (route === "POST /api/notebook/create") {
+			notebookUnavailable();
+			const body = (await readBody(req)) as Record<string, unknown>;
+			const subject = notebookSubject(typeof body.base === "string" ? body.base : "");
+			const packages = chosenPackages(Array.isArray(body.packages) ? body.packages.filter((id): id is string => typeof id === "string") : []);
+			pythonMinor ??= uvPython();
+			const head = await subject.head();
+			const folder = subject.ensure();
+			const name = nextNotebookName(folder, subject.stem);
+			writeFileSync(join(folder, name), starterNotebookOf(head, packages, await pythonMinor));
+			await saveSubjectContext(subject, folder, body);
+			const parts = agentsParts(body.agents);
+			if (body.agents !== null && body.agents !== undefined && parts.length) {
+				writeFileSync(join(folder, AGENTS_FILE), await agentsText(subject, name, body.sections, parts));
+			}
+			return json(res, 200, { folder, file: name });
+		}
+		if (route === "POST /api/notebook/open") {
+			notebookUnavailable();
+			const body = (await readBody(req)) as Record<string, unknown>;
+			const { folder } = notebookSubject(typeof body.base === "string" ? body.base : "");
+			const file = notebookFileOf(folder, body.file);
+			const source = readFileSync(join(folder!, file), "utf8");
+			const names = setupNames(PACKAGE_CHOICES.filter((choice) => source.includes(`    ${choice.importLine}\n`)));
+			try {
+				return json(res, 200, await marimo.start(folder!, file, names));
+			} catch (error) {
+				throw new HttpError(409, errorMessage(error));
+			}
+		}
+		if (route === "GET /api/notebook/status") {
+			const { folder } = notebookSubject(url.searchParams.get("base") ?? "");
+			const file = url.searchParams.get("file") ?? "";
+			if (!folder || !isNotebookName(file)) return json(res, 200, { file, state: "stopped", url: null, sandboxed: false, error: null, log: [] });
+			return json(res, 200, marimo.status(folder, file));
+		}
+		if (route === "POST /api/notebook/stop") {
+			const body = (await readBody(req)) as Record<string, unknown>;
+			const { folder } = notebookSubject(typeof body.base === "string" ? body.base : "");
+			if (folder && typeof body.file === "string" && isNotebookName(body.file)) marimo.stop(folder, body.file);
+			return json(res, 200, { ok: true });
+		}
+		if (route === "POST /api/notebook/sections") {
+			notebookUnavailable();
+			const body = (await readBody(req)) as Record<string, unknown>;
+			const subject = notebookSubject(typeof body.base === "string" ? body.base : "");
+			if (!subject.folder) throw new HttpError(404, "no notebook folder yet");
+			await saveSubjectContext(subject, subject.folder, body);
+			return json(res, 200, { ok: true, llm: readLlmContext(subject.folder) });
+		}
+		// The details of the paper (or of every paper of a collection), as the
+		// notepad inserts them, as a Markdown cell at the top of the notebook;
+		// marimo (--watch) reloads the file.
+		if (route === "POST /api/notebook/head") {
+			notebookUnavailable();
+			const body = (await readBody(req)) as Record<string, unknown>;
+			const subject = notebookSubject(typeof body.base === "string" ? body.base : "");
+			const file = notebookFileOf(subject.folder, body.file);
+			const path = join(subject.folder!, file);
+			const before = readFileSync(path, "utf8");
+			const after = withHeadMarkdown(before, await subject.head());
+			if (after !== before) writeFileSync(path, after);
+			return json(res, 200, { ok: true, changed: after !== before });
+		}
+		if (route === "POST /api/notebook/terminal" || route === "POST /api/notebook/reveal") {
+			notebookUnavailable();
+			const body = (await readBody(req)) as Record<string, unknown>;
+			const subject = notebookSubject(typeof body.base === "string" ? body.base : "");
+			const folder = subject.folder ?? (route === "POST /api/notebook/terminal" ? subject.ensure() : null);
+			if (!folder) throw new HttpError(404, "no notebook folder yet");
+			if (route === "POST /api/notebook/reveal") {
+				revealFolder(folder);
+				return json(res, 200, { ok: true });
+			}
+			if (!openTerminal(folder)) throw new HttpError(409, "no terminal program found on this computer");
+			return json(res, 200, { ok: true, folder });
+		}
 		// AI corrector: a piece of the user's own note text, corrected by
 		// the model (thinking off); proofread.ts accepts only corrections.
 		if (route === "POST /api/notes/proofread") {
@@ -1552,9 +1975,9 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 		// A note as one file (images inside): ?format=md|html; &inline=1
 		// shows the page instead of a download (the print view).
 		if (route === "GET /api/notes/export") {
-			const { paper, live } = notePaper(url.searchParams.get("base") ?? "");
+			const home = noteHome(url.searchParams.get("base") ?? "");
 			const format = url.searchParams.get("format") === "md" ? "md" : "html";
-			const file = exportNote(root, paper, format, live);
+			const file = exportNoteIn(home, format);
 			if (!file) throw new HttpError(404, "this paper has no note yet");
 			const disposition = url.searchParams.get("inline") === "1" ? "inline" : "attachment";
 			res.writeHead(200, { "content-type": file.type, "cache-control": "no-store", "content-disposition": `${disposition}; filename="${file.name.replace(/[^\x20-\x7e]/g, "_").replace(/"/g, "'")}"; filename*=UTF-8''${encodeURIComponent(file.name)}` });
@@ -1602,6 +2025,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 				folders: pdfFolders(),
 				store: root,
 				noted: notedBases(root),
+				notebooks: notebookBases(root),
 				embeddingModel: llmConfig().embedModel,
 				indexing: indexer.snapshot(),
 			});
@@ -2077,7 +2501,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 
 		/* ---- settings ---- */
 		if (route === "GET /api/settings") {
-			return json(res, 200, { ...storedConfigView(), path: configPath(), resolved: llmConfig(), models: await modelRows(), mailtoResolved: contactMailto(), embedState, historyDir: historyRoot, blockCacheDir: dirname(blockCacheFile), configDir: dirname(configPath()), indexes: indexUsage(), conversations: listConversations(historyRoot).conversations.length, savedBlocks: blockCacheSize(blockCacheFile) });
+			return json(res, 200, { ...storedConfigView(), notebookTools: options.demo ? null : await checkTools(), path: configPath(), resolved: llmConfig(), models: await modelRows(), mailtoResolved: contactMailto(), embedState, historyDir: historyRoot, blockCacheDir: dirname(blockCacheFile), configDir: dirname(configPath()), indexes: indexUsage(), conversations: listConversations(historyRoot).conversations.length, savedBlocks: blockCacheSize(blockCacheFile) });
 		}
 		// The models a server offers, for the Settings' model lists: the
 		// address and dialect as the page shows them (unsaved edits too);
@@ -2113,6 +2537,12 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 				if (id && !(provider.choices?.() ?? []).some((choice) => choice.id === id)) throw new HttpError(400, `"${id}" is not a model pi offers`);
 				patch.browserModel = id || undefined;
 			}
+			if (typeof body.notebookModel === "string") {
+				const id = body.notebookModel.trim();
+				if (id && provider.choices && !provider.choices().some((choice) => choice.id === id)) throw new HttpError(400, `"${id}" is not a model pi offers`);
+				patch.notebookModel = id || undefined;
+			}
+			if (typeof body.notebookSandbox === "boolean") patch.notebookSandbox = body.notebookSandbox ? undefined : false;
 			if (typeof body.generateThinking === "string") {
 				if (!(THINKING_SETTINGS as readonly string[]).includes(body.generateThinking)) throw new HttpError(400, `generateThinking must be one of ${THINKING_SETTINGS.join(", ")}`);
 				patch.generateThinking = body.generateThinking as ThinkingSetting;
@@ -2247,6 +2677,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 		if (closed) return closed;
 		closed = new Promise<void>((resolve) => {
 			indexer.stop();
+			marimo.stopAll();
 			jobs.cancel();
 			for (const connection of connections) connection.close();
 			connections.clear();

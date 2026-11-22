@@ -53,6 +53,8 @@ Keys (`githubToken`, `openAlexApiKey`, `s2ApiKey`, `exaApiKey`, `llm.apiKey`) an
 | `llm.embedBaseUrl`, `llm.embedApi` | `PI_LITERATURE_REVIEW_EMBED_URL`, `PI_LITERATURE_REVIEW_EMBED_API` | Separate server for embeddings. Unset = `baseUrl` / `api`. |
 | `llm.apiKey` | `PI_LITERATURE_REVIEW_LLM_API_KEY` | Bearer token on every LLM-backend request. Needed for remote `openai` providers. |
 | `browserModel` | -- | Inside Pi: the browser's own LLM among Pi's models (`provider/id`). Unset = follow the Pi model. Never changes Pi's model; the terminal ignores it. |
+| `notebookModel` | -- | The paper notebooks' chat model (marimo, through the relay): inside Pi a Pi model (`provider/id`), standalone a model name on the LLM's server. Unset = the LLM. See [Paper notebooks](notebook.md). |
+| `notebookSandbox` | -- | `false` runs the paper notebooks without the bubblewrap sandbox (Linux). Default on. |
 | `thinking` | `PI_LITERATURE_REVIEW_THINKING` | Thinking for the LLM role: `off` (default), `low`, `medium`, `high`. |
 | `generateThinking` | `PI_LITERATURE_REVIEW_GENERATE_THINKING` | Thinking for the generation role. Unset = `thinking`. |
 

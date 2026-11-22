@@ -84,6 +84,12 @@ export interface StoredConfig {
 	 * model); unset = follow the model selected in pi. Never changes pi's
 	 * session model, and the terminal tools never read it. */
 	browserModel?: string;
+	/** The notebook's LLM (marimo's chat, through our relay): inside pi a
+	 * pi model ("provider/id"), standalone a model name on the LLM's
+	 * server; unset = the paper chat's LLM. */
+	notebookModel?: string;
+	/** Run marimo in a bubblewrap sandbox (Linux); default on. */
+	notebookSandbox?: boolean;
 }
 
 /** The two model roles that write text: the LLM (block proposals, help,
@@ -115,6 +121,16 @@ export function thinkingFor(
 	if (role === "llm") return thinkingSetting(env, stored);
 	const value = (env.PI_LITERATURE_REVIEW_GENERATE_THINKING ?? stored.generateThinking ?? "").trim().toLowerCase();
 	return (THINKING_SETTINGS as readonly string[]).includes(value) ? value as ThinkingSetting : thinkingSetting(env, stored);
+}
+
+/** The notebook's own model ("" = the paper chat's LLM). */
+export function notebookModel(stored: StoredConfig = loadStoredConfig()): string {
+	return (stored.notebookModel ?? "").trim();
+}
+
+/** Whether notebooks run sandboxed (Linux only; default on). */
+export function notebookSandbox(stored: StoredConfig = loadStoredConfig()): boolean {
+	return stored.notebookSandbox !== false;
 }
 
 /** The browser's own pi model ("provider/id"), "" = follow pi. */
@@ -171,6 +187,8 @@ export function storedConfigView(): {
 	thinking: ThinkingSetting;
 	generateThinking: ThinkingSetting;
 	browserModel: string;
+	notebookModel: string;
+	notebookSandbox: boolean;
 	llm: Partial<LlmConfig> & { chatModel?: string };
 	keys: { s2ApiKey: boolean; openAlexApiKey: boolean; exaApiKey: boolean; githubToken: boolean; llmApiKey: boolean };
 	searxngUrl: string;
@@ -183,6 +201,8 @@ export function storedConfigView(): {
 		thinking: thinkingSetting({}, stored),
 		generateThinking: thinkingFor("generation", {}, stored),
 		browserModel: browserModel(stored),
+		notebookModel: notebookModel(stored),
+		notebookSandbox: notebookSandbox(stored),
 		llm,
 		keys: { s2ApiKey: Boolean(stored.s2ApiKey), openAlexApiKey: Boolean(stored.openAlexApiKey), exaApiKey: Boolean(stored.exaApiKey), githubToken: Boolean(stored.githubToken), llmApiKey: Boolean(apiKey) },
 		searxngUrl: (stored.searxngUrl ?? "").trim(),

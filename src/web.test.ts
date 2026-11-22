@@ -7,6 +7,7 @@
 
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, readdirSync } from "node:fs";
+import { readLlmContext } from "./notebook.ts";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -768,7 +769,53 @@ try {
 			const htmlExport = await fetch(`${ix}/api/notes/export?base=a&format=html&inline=1`, { headers: h4 });
 			assert.match(htmlExport.headers.get("content-disposition") ?? "", /^inline;/);
 			assert.match(await htmlExport.text(), /<img src="data:image\/png;base64,/);
+			// Paper notebooks: none yet; created without ticked sections (no
+			// PDF read); listed for the library; the relay needs its key.
+			const nbInfo = await (await fetch(`${ix}/api/notebook?base=a`, { headers: h4 })).json();
+			assert.equal(nbInfo.folder, null);
+			assert.deepEqual(nbInfo.notebooks, []);
+			assert.ok(nbInfo.packages.some((pkg: { id: string; preset: boolean }) => pkg.id === "numpy" && pkg.preset));
+			const created = await fetch(`${ix}/api/notebook/create`, { method: "POST", headers: { ...h4, "content-type": "application/json" }, body: JSON.stringify({ base: "a", sections: [], packages: ["numpy", "evil; rm -rf"], agents: ["paper", "rules"] }) });
+			assert.equal(created.status, 200);
+			const nbFile = (await created.json()) as { folder: string; file: string };
+			const nbSource = readFileSync(join(nbFile.folder, nbFile.file), "utf8");
+			assert.match(nbSource, /#     "numpy",\n# \]/);
+			assert.ok(!nbSource.includes("evil"));
+			assert.match(readFileSync(join(nbFile.folder, "AGENTS.md"), "utf8"), /## Rules/);
+			assert.deepEqual((await (await fetch(`${ix}/api/notebook?base=a`, { headers: h4 })).json()).notebooks.map((entry: { name: string }) => entry.name), [nbFile.file]);
+			assert.deepEqual((await (await fetch(`${ix}/api/library`, { headers: h4 })).json()).notebooks, ["a"]);
+			assert.equal((await fetch(`${ix}/api/notebook/open`, { method: "POST", headers: { ...h4, "content-type": "application/json" }, body: JSON.stringify({ base: "a", file: "../x.py" }) })).status, 404);
+			assert.equal((await fetch(`${ix}/api/notebook/status?base=a&file=${nbFile.file}`, { headers: h4 })).status, 200);
+			assert.equal((await fetch(`${ix}/nb-llm/unknown/v1/models`)).status, 401);
+			assert.equal((await fetch(`${ix}/api/notebook?base=a`)).status, 401);
 			assert.equal((await fetch(`${ix}/api/notes/export?base=b&format=md`, { headers: h4 })).status, 404);
+			// Collections: library papers only; notes and a notebook under "@<id>".
+			const jsonPost = (path: string, body: unknown) => fetch(`${ix}${path}`, { method: "POST", headers: { ...h4, "content-type": "application/json" }, body: JSON.stringify(body) });
+			assert.equal((await jsonPost("/api/collections", { name: "Pair", papers: ["nope"] })).status, 400);
+			const coll = (await (await jsonPost("/api/collections", { name: "Pair", papers: ["a", "b", "nope"] })).json()).collection;
+			assert.equal(coll.key, "@pair");
+			assert.deepEqual(coll.papers, ["a", "b"]);
+			assert.deepEqual((await (await fetch(`${ix}/api/collections`, { headers: h4 })).json()).collections.map((entry: { key: string }) => entry.key), ["@pair"]);
+			assert.equal((await fetch(`${ix}/api/notes`, { method: "PUT", headers: { ...h4, "content-type": "application/json" }, body: JSON.stringify({ base: "@pair", markdown: "Both\n", background: "blank" }) })).status, 200);
+			assert.equal((await (await fetch(`${ix}/api/notes?base=%40pair`, { headers: h4 })).json()).note.markdown, "Both\n");
+			const collClip = await (await fetch(`${ix}/api/notes/image?base=%40pair&page=2`, { method: "POST", headers: { ...h4, "content-type": "image/png" }, body: pngBytes })).json();
+			assert.equal(collClip.dir, "@pair");
+			assert.equal((await fetch(`${ix}/notes/${encodeURIComponent(collClip.dir)}/img/p2-1.png`, { headers: h4 })).status, 200);
+			assert.equal((await fetch(`${ix}/api/notes?base=%40nope`, { headers: h4 })).status, 404);
+			const collNb = await (await fetch(`${ix}/api/notebook?base=%40pair`, { headers: h4 })).json();
+			assert.deepEqual(collNb.collection, { name: "Pair", papers: ["a", "b"] });
+			assert.equal(collNb.stem, "pair");
+			const collCreated = (await (await jsonPost("/api/notebook/create", { base: "@pair", sections: {}, packages: [], agents: ["paper"] })).json()) as { folder: string; file: string };
+			assert.equal(collCreated.file, "pair.py");
+			assert.match(collCreated.folder, /collections[\\/]pair[\\/]notebook$/);
+			assert.match(readFileSync(join(collCreated.folder, "AGENTS.md"), "utf8"), /^# Collection notebook/);
+			assert.deepEqual(readLlmContext(collCreated.folder)?.papers?.map((entry) => entry.base), ["a", "b"]);
+			const updated = (await (await jsonPost("/api/collections/update", { key: "@pair", name: "Only A", papers: ["a"] })).json()).collection;
+			assert.deepEqual([updated.name, updated.papers, updated.notes, updated.notebooks], ["Only A", ["a"], true, 1]);
+			assert.equal((await jsonPost("/api/collections/update", { key: "@pair", papers: [] })).status, 400);
+			assert.equal((await (await jsonPost("/api/collections/delete", { key: "@pair" })).json()).ok, true);
+			assert.equal(existsSync(collCreated.folder), false);
+			assert.equal((await jsonPost("/api/collections/delete", { key: "@pair" })).status, 404);
 			// Author window: the name on a card resolves through the work's authors.
 			const au = await (await fetch(`http://127.0.0.1:${ixServer.port}/api/author?doi=10.1/x&name=${encodeURIComponent("Jane Doe")}`, { headers: h4 })).json();
 			assert.equal(au.author.id, "A9");

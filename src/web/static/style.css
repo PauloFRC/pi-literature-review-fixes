@@ -693,9 +693,12 @@ dialog.paperinfo details.abstract p { margin: 0.4rem 0 0; line-height: 1.5; }
 #settings { width: min(40rem, 92vw); }
 #settings h4 { margin: 1.1rem 0 0.4rem; padding-top: 0.6rem; border-top: 1px solid var(--line); }
 #settings h4:first-of-type { border-top: none; padding-top: 0; }
-#settings .mrow { display: grid; grid-template-columns: 9.5rem 1fr; gap: 0.6rem; align-items: start; padding: 0.35rem 0; }
+#settings .mrow { display: grid; grid-template-columns: 11rem 1fr; gap: 0.6rem; align-items: start; padding: 0.35rem 0; }
 #settings .mname { font-weight: 600; font-size: 0.86rem; padding-top: 0.45rem; display: flex; align-items: baseline; gap: 0.1rem; flex-wrap: wrap; }
 #settings .mname small { font-weight: 400; color: var(--muted); }
+#settings .mname .mtitle { white-space: nowrap; flex: 1 0 100%; }
+#settings .mname .muse { flex: 1 0 100%; font-weight: 400; font-size: 0.76rem; line-height: 1.35; color: var(--muted); padding-left: calc(8px + 0.4rem); }
+#settings .mname .mtitle + .muse { margin-top: 0.15rem; }
 #settings .mname .dot { margin-right: 0.4rem; position: relative; top: -1px; }
 #settings .mbody { display: grid; grid-template-columns: 1fr; gap: 0.35rem; align-items: center; }
 #settings .mfields { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
@@ -779,7 +782,6 @@ dialog.modal table.installrows a { display: block; font-size: 0.78rem; margin-to
 
 /* Notepad (static/notes.js): one note per library paper, in the chat
    column's place; the PDF stays in the panel. Chat | Notes switches. */
-.rail-list a.item.paper .newchat.note svg { width: 0.85rem; height: 0.85rem; }
 .rail-list a.item.paper .newchat.note { align-items: center; }
 .rail-list a.item.paper .newchat.note + .newchat { margin-left: 0; }
 .shell.notes-open > .chat { display: none; }
@@ -848,7 +850,7 @@ dialog.modal table.installrows a { display: block; font-size: 0.78rem; margin-to
 .notes-tabletools { flex-basis: 100%; display: flex; align-items: center; gap: 0.1rem; padding-top: 0.25rem; border-top: 1px dashed #e0e0da; }
 .viewtabs button { display: inline-flex; align-items: center; justify-content: center; padding: 0.2rem 0.6rem; }
 .viewtabs button svg { width: 1.05rem; height: 1.05rem; }
-.rail-list a.item.paper .newchat.note.noted svg { width: 0.95rem; height: 0.95rem; }
+.rail-list a.item.paper .newchat.note svg { width: 0.95rem; height: 0.95rem; }
 .notepaper p[data-indent="1"] { padding-left: 2rem; }
 .notepaper p[data-indent="2"] { padding-left: 4rem; }
 .notepaper p[data-indent="3"] { padding-left: 6rem; }
@@ -900,3 +902,111 @@ dialog.notes-proof { width: min(40rem, 94vw); }
 .proofdiff ins { color: var(--green); background: #e3f3e6; text-decoration: none; font-weight: 600; }
 .notes-ai.demo button { color: #b4b4ae; }
 .notes-ai.demo button:hover { background: transparent; color: #8a8a84; }
+
+/* Paper notebooks (marimo): the view in the chat column's place; the PDF
+   stays in the panel. Chat | Notes | Notebook switches. */
+.shell.nb-open > .chat { display: none; }
+.nbpane { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-right: 1px solid var(--line); background: var(--paper); }
+.nbpane .viewbar button.icon, .viewbar button.termbtn { display: inline-flex; align-items: center; justify-content: center; flex: none; border: 0; background: transparent; color: #3d3d3d; padding: 0.25rem; border-radius: 6px; cursor: pointer; }
+.nbpane .viewbar button.icon svg, .viewbar button.termbtn svg { width: 1.1rem; height: 1.1rem; }
+.nbpane .viewbar button.icon:hover, .viewbar button.termbtn:hover { background: #ecece6; color: var(--ink); }
+.nbpane .nbfile { flex: none; max-width: 11rem; font: inherit; font-size: 0.8rem; padding: 0.15rem 0.3rem; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.nbpane .nbsafe { flex: none; font-size: 0.72rem; color: var(--amber); border: 1px solid var(--amber); border-radius: 4px; padding: 0 0.3rem; }
+.nbbody { position: relative; flex: 1 1 auto; min-height: 0; }
+.nbframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
+.nbstatus { padding: 1.4rem 1.4rem; font-size: 0.85rem; white-space: pre-wrap; color: #3d3d3d; }
+.nbstatus.busy::before { content: ""; display: inline-block; width: 0.7rem; height: 0.7rem; margin-right: 0.5rem; border: 2px solid #c9c9c2; border-top-color: var(--ink); border-radius: 50%; animation: nbspin 0.9s linear infinite; vertical-align: -1px; }
+.nbstatus.error { color: var(--red); }
+@keyframes nbspin { to { transform: rotate(360deg); } }
+.rail-list a.item.paper .newchat.nb svg { width: 0.9rem; height: 0.9rem; }
+.rail-list a.item.paper .newchat.nb { align-items: center; }
+/* The setup window: outline ticks, packages, AGENTS.md. */
+dialog.nbsetup { width: min(40rem, 94vw); }
+dialog.nbsetup .nbgroup { margin: 0.7rem 0; }
+dialog.nbsetup .nbsechead { display: flex; align-items: baseline; gap: 0.6rem; }
+dialog.nbsetup .nbwords { font-size: 0.78rem; color: var(--muted); }
+dialog.nbsetup .nbwords.warn { color: var(--amber); }
+dialog.nbsetup .nbsections { max-height: 17rem; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 0.3rem 0.4rem; margin-top: 0.35rem; background: #fff; }
+dialog.nbsetup .nbsections.off { opacity: 0.55; }
+dialog.nbsetup .nbwords.off { text-decoration: line-through; }
+dialog.nbsetup .nbsections label { display: flex; align-items: baseline; gap: 0.45rem; padding: 0.12rem 0.2rem; font-size: 0.84rem; cursor: pointer; border-radius: 5px; }
+dialog.nbsetup .nbsections label:hover { background: #f4f4f0; }
+dialog.nbsetup .nbsections label .t { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+dialog.nbsetup .nbsections label small { flex: none; color: var(--muted); font-size: 0.74rem; }
+dialog.nbsetup .nbsections label.lvl2 { padding-left: 1.3rem; }
+dialog.nbsetup .nbsections label.lvl3 { padding-left: 2.6rem; }
+dialog.nbsetup .nbsections label.lvl4 { padding-left: 3.9rem; }
+dialog.nbsetup .nbpkgs, dialog.nbsetup .nbparts { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; margin-top: 0.35rem; font-size: 0.84rem; }
+dialog.nbsetup .nbpkgs label, dialog.nbsetup .nbparts label { display: inline-flex; align-items: center; gap: 0.3rem; cursor: pointer; }
+dialog.nbsetup .nbswitch { display: inline-flex; align-items: center; gap: 0.4rem; font-weight: 600; font-size: 0.88rem; cursor: pointer; }
+dialog.nbsetup .nbpreview { flex-basis: 100%; }
+dialog.nbsetup .nbpreview summary { cursor: pointer; font-size: 0.8rem; color: var(--muted); }
+dialog.nbsetup .nbpreview pre { max-height: 14rem; overflow: auto; font-size: 0.74rem; white-space: pre-wrap; background: #f6f6f2; border: 1px solid var(--line); border-radius: 6px; padding: 0.5rem; }
+dialog.nbsetup .nbsafe-row { display: flex; gap: 0.6rem; font-size: 0.84rem; }
+dialog.modal pre.cmdline { font-size: 0.8rem; background: #f6f6f2; border: 1px solid var(--line); border-radius: 6px; padding: 0.5rem 0.6rem; white-space: pre-wrap; word-break: break-all; }
+#settings .switchrow { display: inline-flex; align-items: center; gap: 0.4rem; }
+dialog.nbsetup label { margin: 0; color: inherit; }
+dialog.nbsetup input[type="checkbox"] { width: auto; flex: none; margin: 0; padding: 0; }
+#settings .switchrow input[type="checkbox"] { width: auto; margin: 0; }
+
+/* Notebook head: the dot of the model behind marimo's "LLM" entries. */
+.nbllm { display: inline-flex; align-items: center; gap: 0; border: 0; background: none; padding: 0.2rem 0.35rem; margin-left: 0.2rem; font: inherit; font-size: 0.78rem; color: var(--muted); cursor: pointer; border-radius: 6px; flex: none; }
+.nbllm:hover { background: #f0f0ec; color: var(--ink); }
+
+/* The selection's counter next to "Library" and its menu. */
+.rail #rail-library > summary .selcount { margin-left: auto; display: inline-flex; align-items: center; gap: 0.1rem; padding: 0.02rem 0.35rem 0.02rem 0.5rem; border: 0; border-radius: 10px; background: var(--accent); color: #fff; font-size: 0.72rem; font-weight: 600; line-height: 1.4; cursor: pointer; }
+.rail #rail-library > summary .selcount:hover, .rail #rail-library > summary .selcount[aria-expanded="true"] { background: #000; }
+.rail #rail-library > summary .selcount[hidden] { display: none; }
+.rail #rail-library > summary .selcount svg { width: 0.75rem; height: 0.75rem; }
+.rail #rail-library > summary .selclear { display: inline-flex; align-items: center; margin-left: 0.15rem; padding: 0.12rem; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer; }
+.rail #rail-library > summary .selclear:hover { color: var(--ink); background: #ecece6; }
+.rail #rail-library > summary .selclear[hidden] { display: none; }
+.rail #rail-library > summary .selclear svg { width: 0.7rem; height: 0.7rem; }
+.selmenu { position: fixed; z-index: 60; display: flex; flex-direction: column; min-width: 13.5rem; padding: 0.3rem; background: #fff; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px rgba(0,0,0,0.14); font-size: 0.82rem; }
+.selmenu .mh { padding: 0.25rem 0.6rem 0.2rem; font-size: 0.7rem; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; color: var(--muted); }
+.selmenu button { display: flex; align-items: center; gap: 0.55rem; text-align: left; border: 0; background: none; font: inherit; padding: 0.38rem 0.6rem; border-radius: 6px; cursor: pointer; color: var(--ink); }
+.selmenu button:hover, .selmenu button:focus-visible { background: var(--accent-soft); outline: none; }
+.selmenu button svg { width: 1rem; height: 1rem; flex: none; }
+.selmenu hr { border: 0; border-top: 1px solid var(--line); margin: 0.25rem 0.2rem; }
+
+/* Collections in the rail: name, paper count, notes / notebook / delete on hover. */
+/* The setup window of a collection's notebook: sections grouped by paper. */
+.nbsections .nbpaper + .nbpaper { margin-top: 0.6rem; }
+.nbsections .nbpaper > b { display: block; font-size: 0.78rem; margin: 0 0 0.2rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Long names (a collection's) wrap in window titles instead of widening the window. */
+dialog.modal h3 { overflow-wrap: anywhere; }
+
+/* Paper row buttons: inline in the row, and on wide screens a small bar
+   outside the rail while the row is pointed at (class acts-on, placed and
+   timed by app.js placeRowActs), so the title is never squeezed. */
+.rail-list a.item.paper > .acts { display: inline-flex; align-items: center; flex: none; margin-left: auto; overflow: visible; cursor: default; }
+.rail-list a.item.paper .newchat.rchat, .rail-list a.item.paper .newchat.rreport { align-items: center; }
+.rail-list a.item.paper .newchat.rchat svg, .rail-list a.item.paper .newchat.rreport svg { width: 0.95rem; height: 0.95rem; }
+/* Something exists for the paper (chats, a report, notes, a notebook): a dot in the button's corner. */
+.rail-list a.item.paper .newchat { position: relative; }
+.rail-list a.item.paper .newchat.has::after { content: ""; position: absolute; right: 1px; bottom: 1px; width: 6px; height: 6px; border-radius: 50%; background: #3a7d44; box-shadow: 0 0 0 1.5px #fff; }
+.rail-list a.item.paper .newchat.has { color: var(--ink); }
+.rail-list a.item.paper.acts-on .newchat { display: inline-flex; }
+@media (min-width: 48.01rem) {
+  .rail-list a.item.paper.acts-on > .acts { position: fixed; z-index: 30; left: var(--acts-x); top: var(--acts-y); transform: translateY(-50%); margin: 0; padding: 0.15rem 0.25rem; gap: 0.1rem; background: #fff; border: 1px solid var(--line); border-radius: 0 7px 7px 0; box-shadow: 4px 2px 12px rgba(0, 0, 0, 0.09); }
+  .rail-list a.item.paper.acts-on > .acts .newchat { margin-left: 0; padding: 0.15rem 0.3rem; }
+}
+.rowtip { position: fixed; z-index: 31; max-width: 26rem; padding: 0.35rem 0.55rem; background: #fff; color: var(--ink); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.1); font-size: 0.82rem; line-height: 1.35; pointer-events: none; }
+.rowtip[hidden] { display: none; }
+/* Earlier chats about the paper above its chat: first question, date, count. */
+.viewbar #btn-paper-newchat { flex: none; }
+.histmenu { width: 20rem; max-height: 22rem; overflow: auto; }
+.histmenu button { display: flex; flex-direction: column; gap: 0.1rem; }
+.histmenu button .q { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.histmenu button small { color: var(--muted); font-size: 0.74rem; }
+.histmenu button.current { background: #f6f6f2; cursor: default; }
+.histmenu button.current .q { font-weight: 600; }
+.histmenu .none { padding: 0.4rem 0.6rem; font-size: 0.84rem; color: var(--muted); }
+/* A ticked row's bar while several are ticked: "n selected", no own marks,
+   and the comb (app.js syncSelBar) between the rail and the bar. */
+.rail-list a.item.paper.selmode.acts-on > .acts { border-radius: 7px; }
+.rail-list a.item.paper.selmode .newchat.has::after { display: none; }
+.rail-list a.item.paper .selbadge { display: inline-flex; align-items: center; margin: 0 0.25rem 0 0.1rem; padding: 0.05rem 0.45rem; border-radius: 99px; background: var(--accent); color: #fff; font-size: 0.74rem; font-weight: 600; white-space: nowrap; }
+.selcomb { position: fixed; top: 0; z-index: 29; color: #a3a39c; pointer-events: none; overflow: visible; }
+.selcomb[hidden] { display: none; }
+@media (max-width: 48rem) { .selcomb { display: none; } }

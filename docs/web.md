@@ -173,15 +173,43 @@ A click on an author name (`GET /api/author`):
 
 ### Sources
 
-Sources are chosen in one place: the library in the rail.
+Sources are chosen in the library of the rail: tick, then pick an action from the counter (see [Selection](#selection)).
 
-- A tick box before every folder and paper. A ticked folder includes its subfolders; its papers show ticked and locked. Every top folder ticked = whole library.
-- A pill under the box names the sources ("Whole library · 87 PDFs", "2 folders, 1 paper · 19 PDFs"); × clears; a click opens the library.
-- The question above the box follows the ticks.
-- Nothing chosen: Send opens a window (last sources, kept per browser / choose in the library / whole library).
+- A pill under the box names the chat's sources ("Whole library · 87 PDFs", "2 folders, 1 paper · 19 PDFs"); × clears; a click opens the library.
+- The question above the box follows the sources.
+- Nothing chosen: Send opens a window (your selection in the library / last sources, kept per browser / choose in the library / whole library).
 - Many PDFs without an index (30 s or more at ~8 s each): a window offers "Index them and ask" or "Ask the n already indexed".
 - Changing sources mid-chat adds a divider ("now 3 PDFs"); later answers and the report use the new choice.
 - A chat or report looks up the identity (DOI or arXiv ID in the PDF) of its own papers only.
+
+### Selection
+
+A tick in the library only selects: the open chat, its sources and the PDF stay as they are.
+
+- A tick box before every folder and paper. A ticked folder includes its subfolders; its papers show ticked and locked. Every top folder ticked = whole library.
+- From one selected PDF on, a counter "3 ▾" sits right of **Library**, with **×** beside it to clear all ticks. A click on the counter opens the menu:
+
+| Item | What it does |
+|---|---|
+| **AI paper chat** | A new chat over the selected papers; the model answers from their passages. 2 to 8 papers: their PDFs open on the right as tabs A, B ... (A shown), and the citation marks use the same letters. One paper: the PDF on the right stays when it is that paper. |
+| **AI paper report** | The same new chat, then the Report window (summary, synthesis); the report is written at once. |
+| **Open notes editor** | One paper: its own notes. Several: their [shared notes](#shared-notes-and-notebooks), with their PDFs as tabs A, B ... (2 to 8 papers). |
+| **Open notebook** | One paper: its own notebook. Several: their shared notebook, PDFs as tabs like the notes. |
+
+- Above a chat over several chosen papers, the title bar names them all; Notes and Notebook in its switch open their shared notes or notebook.
+- The two AI items carry a spark in their icon. The notes and notebook icons are the same as in the view switch and the library rows.
+- The same four actions without the menu: hover a ticked paper while two or more are ticked. Its bar starts with **n selected** and acts on all ticked papers; a comb at the sidebar's edge links the ticked rows in view. An unticked paper's bar acts on that paper alone.
+- Ticks stay after an action. The selection is not stored: a page reload starts without ticks.
+
+### Shared notes and notebooks
+
+Several selected papers share one folder for notes and notebooks (`<store>/collections/<id>/`: `collection.json`, `notes.md` + `img/`, `notebook/`).
+
+- Made without asking on the first **Open notes editor** or **Open notebook** over these papers. Folder name from first authors and years (`vos2023-calvillo2025`), title from the papers' short labels ("Vos et al. 2023 · Calvillo et al. 2025").
+- Found again by exactly the same set of papers: tick them again and open notes or notebook. One paper more or less is another set and another folder.
+- The notes work like a paper's notes. A clip or a quote names the paper shown on the right ("Vos 2023, p. 4"); its page link (`#pdf=<base>&page=N`) opens that paper's PDF. **Insert paper details** adds one paragraph per paper.
+- The notebook: see [Paper notebooks](notebook.md#several-papers).
+- A renamed PDF stays a member: it is found again by its DOI.
 
 ### Library
 
@@ -189,8 +217,9 @@ Under **Summarize & synthesize**, order: tree, **+ Add folder**, find box.
 
 - Tree: each PDF folder with its subfolders, a legacy `lit-selection/`, and last **Added Documents** (`inbox/`). Counts per folder.
 - Hover on a folder: show in the file manager, trash (removes it from the library; files stay; a folder read automatically is remembered as ignored).
-- A paper reads "year authors · title", else its file name. Hover shows **i** (paper info) and **+** (new chat about this PDF).
+- A paper reads "year authors · title", else its file name. Hover shows a small bar just right of the sidebar, level with the row, so the title keeps its width. It holds the same four buttons as the selection menu: **AI paper chat** (the PDF and its newest chat), **AI paper report** (a new chat over this paper that writes a report), **Open notes editor**, **Open notebook**. A green dot in a button: the paper already has chats, a report, notes or a notebook. Paper info: the **i** in the PDF panel head. A cut-off title shows in full after the pointer rests on the row for 1.5 s.
 - A click on a paper title opens the PDF and continues its newest chat; without one, a new chat starts.
+- Above a paper's chat, right of its title: a speech bubble with **+** starts a blank chat about the paper (the PDF stays); the clock lists the paper's chats (first question, date, number of questions, the open one marked) and opens the one clicked.
 - Find box: keeps papers whose title, authors, year, file name or keywords hold every typed word. Esc restores the tree.
 - **+ Add folder** opens the system folder window (zenity, kdialog, osascript or PowerShell).
 
@@ -217,7 +246,7 @@ A PDF the library already holds byte for byte is not copied again: the library o
 ### Answers
 
 - Every answer comes from retrieved passages with page citations. An uncited reply is shown grey with a "no source cited" tag.
-- Several papers: marks carry the paper's letter (fixed per conversation) and the passage number within that paper (A1, B2). Hover shows paper, page, passage, DOI and **Show in the PDF**.
+- Several papers: marks carry the paper's letter (fixed per conversation; a chosen set of 2 to 8 papers is lettered in the order of the choice, like its tabs, other papers at their first citation) and the passage number within that paper (A1, B2). Hover shows paper, page, passage, DOI and **Show in the PDF**.
 - The panel shows one tab per cited paper plus the chat's report.
 - Answers show prose and marks only; passage lists and provenance stay in the HTML reports.
 - A short message (8 words or fewer, no "?", no question opening, no joining word) first gets a model check (20 s cap). Small talk gets a short reply without lookup; anything else, a failure or a timeout is looked up as usual.
@@ -276,6 +305,10 @@ One note per library paper, written beside its PDF.
 | Folder name | the paper's library name; a renamed PDF finds its note again by DOI |
 
 Markdown subset: `#` to `###`, paragraphs, `**bold**`, `*italic*`, `` `code` ``, links (http, https, mailto, `#page=N`), `>` quotes, `-` and `1.` lists, GFM tables, `---`, images as `![caption](img/p4-1.png "page 4")`. The same module (`src/notemd.ts`, browser copy `static/notemd.mjs`) writes and reads it on both sides. Routes: `GET`/`PUT /api/notes`, `POST /api/notes/image?base=&page=`, `GET /api/notes/list`, `GET /api/notes/export?base=&format=md|html[&inline=1]`, `GET /notes/<folder>/img/<file>`.
+
+### Notebook
+
+A marimo notebook per paper beside its PDF: the notebook icon (page with `</>`) in the Chat | Notes | Notebook switch or on the paper's library row; the terminal button right of the switch opens a system terminal in the paper's notebook folder. Setup window (method sections from the paper's outline, packages, optional AGENTS.md), marimo's chat on the **Coding Notebook LLM**, sandbox and routes: [Paper notebooks](notebook.md).
 
 ## Conversation
 
@@ -345,9 +378,9 @@ Settings writes `config.json` ([Configuration](configuration.md)); its path is t
 
 | Section | Rows |
 |---|---|
-| Models | **LLM** + Thinking (in Pi: **Follow pi (/model)** or one of Pi's models, `browserModel`; standalone: `llm.chatModel` + address). **Generation (synthesis)** + Thinking (`llm.generateModel` + address, `generateThinking`). **Embedding (RAG)** + **Fetch** for Ollama. **Advanced**: API dialect, shared address. |
+| Models | **Main LLM** (search keywords, paper chat, summaries, notes corrector) + Thinking (in Pi: **Follow pi (/model)** or one of Pi's models, `browserModel`; standalone: `llm.chatModel` + address). **Generation** (synthesis reports) + Thinking (`llm.generateModel` + address, `generateThinking`). **Embedding** (finds passages, RAG) + **Fetch** for Ollama. **Coding Notebook LLM** (`notebookModel`; empty = the Main LLM; in Pi one of Pi's models, standalone a model on the Main LLM's server; thinking is picked in marimo's own model list). **Advanced**: API dialect, shared address. |
 | Sources | Contact email; keys OpenAlex, Exa, Semantic Scholar, GitHub, LLM API; SearXNG address |
-| Folders | **Library** (PDF folders: show, remove, **+ Add folder**); **Config & data** (the store) |
+| Folders | **Library** (PDF folders: show, remove, **+ Add folder**); **Config & data** (the store); **Notebook sandbox** (Linux, `notebookSandbox`) |
 | Saved data | Conversations (Delete all), Indexes with size (Delete all), Keyword blocks (Forget); each with a show-folder button |
 
 - Each model row has a status dot: green = local server answers, red = it does not, grey = remote or not checked.
@@ -373,7 +406,7 @@ The unchanged interface with its server running in the visitor's browser, publis
 - Search works: OpenAlex, CrossRef, DataCite, doi.org; code sources via GitHub, Hugging Face, ecosyste.ms. arXiv is not queried (no requests from web pages).
 - History persists in the browser (IndexedDB).
 - No model. Download, Settings, upload, **+ Add folder** and dropped PDFs open an install window with the two install commands and a "Get Node.js" link.
-- Paper chat: the box is locked. **Try it on an example paper (Blanch et al., 2026)** ticks the recorded paper (HESS 30, 797, CC BY 4.0) and shows three question buttons. Answers and report are played back from a real run with Qwen3.5-9B and bge-m3. Any other question opens the install window.
+- Paper chat: the box is locked. **Try it on an example paper (Blanch et al., 2026)** ticks the recorded paper, makes it the chat's source (HESS 30, 797, CC BY 4.0) and shows three question buttons. Answers and report are played back from a real run with Qwen3.5-9B and bge-m3. Any other question opens the install window.
 
 ## Limits
 

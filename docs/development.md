@@ -289,7 +289,10 @@ Adapter and engine of a stage share their basename.
 | `src/pdfjs-find.ts` | port of the PDF viewer's find normalization (guarantees highlights) |
 | `src/notemd.ts` | paper notes as blocks, Markdown and HTML (no imports; browser copy `static/notemd.mjs`) |
 | `src/web/proofread.ts` | the notepad's AI corrector: prompts per mode, language detection, reply cleanup, token diff, gates per mode |
-| `src/notes.ts` | paper notes on disk: `<store>/notes/<paper>/notes.md` + `img/`, DOI follow-up after a rename, image type check |
+| `src/notes.ts` | paper notes on disk: `<store>/notes/<paper>/notes.md` + `img/`, DOI follow-up after a rename, image type check; the same functions on any folder (`NoteHome`) for a collection's note |
+| `src/collections.ts` | shared folders over several papers ("collections" in code): `<store>/collections/<id>/collection.json` (name, members by base with DOI and title), id from a given stem or the name, members found again by DOI, create / update / delete |
+| `src/notebook.ts` | paper notebooks on disk: `<store>/notebooks/<paper>/`, notebook names, starter notebook (PEP 723 header, setup cell, marked head cell), head-cell rewrite, AGENTS.md, marimo's per-process configuration; a collection's head, method text and AGENTS.md |
+| `src/outline.ts` | a paper's sections from its PDF: bookmarks, else numbered heading lines, else pages; text, page, words, proposed ticks |
 | `src/corpus.ts` | corpus PDFs (`libraryFiles`), library matching, embedding-index cache |
 | `src/library.ts` | recursive capped walk of PDF folders, `inbox/`, `meta/` twins by path hash |
 | `src/folderpick.ts` | system folder and file windows (zenity/kdialog, osascript, PowerShell), no shell |
@@ -322,6 +325,8 @@ Adapter and engine of a stage share their basename.
 | `src/web/intake.ts` | posted search form as `SearchOptions` + filters |
 | `src/web/open.ts` | open the browser or a folder without a shell |
 | `src/web/static-gen.ts` | writes `static/pdfjs-find.mjs` from `src/pdfjs-find.ts` and `static/notemd.mjs` from `src/notemd.ts` |
+| `src/web/marimo.ts` | marimo processes per notebook (uvx, free port, token, readiness, idle stop, at most 3), bubblewrap arguments, uv / bwrap checks, system terminal |
+| `src/web/nbrelay.ts` | the notebook relay: marimo's OpenAI requests to the Coding Notebook LLM (system messages merged, thinking switch by model name, text bridge for non-OpenAI Pi models) |
 | `src/web/static/` | `index.html`, `app.js`, `style.css`; `pdfview.html` + `pdfview.js` (PDF viewer with passage highlight); `prisma.html` (diagram viewer); `pdfjs-find.mjs` (generated) |
 | `src/provider.ts` | model provider interface and the endpoint provider for standalone use |
 

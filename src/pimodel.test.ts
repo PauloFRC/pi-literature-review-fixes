@@ -16,9 +16,9 @@ writeFileSync(join(dir, "pi-literature-review", "config.json"), JSON.stringify({
 
 const { piSessionProvider } = await import("../extensions/pi-model.ts");
 
-const piModel = { provider: "llama-server", id: "unsloth/Qwen3.5-9B", name: "Qwen 9B", baseUrl: "http://127.0.0.1:8080/v1" };
-const other = { provider: "ollama", id: "qwen3:8b", name: "qwen3:8b", baseUrl: "http://127.0.0.1:11434/v1" };
-const remote = { provider: "anthropic", id: "claude-x", name: "Claude X", baseUrl: "https://api.example.com" };
+const piModel = { provider: "llama-server", id: "unsloth/Qwen3.5-9B", name: "Qwen 9B", api: "openai-completions", baseUrl: "http://127.0.0.1:8080/v1/" };
+const other = { provider: "ollama", id: "qwen3:8b", name: "qwen3:8b", api: "openai-completions", baseUrl: "http://127.0.0.1:11434/v1" };
+const remote = { provider: "anthropic", id: "claude-x", name: "Claude X", api: "anthropic-messages", baseUrl: "https://api.example.com" };
 const used: string[] = [];
 let setModelCalls = 0;
 const ctx = {
@@ -27,6 +27,7 @@ const ctx = {
 	modelRegistry: {
 		getAvailable: () => [piModel, other, remote],
 		find: (provider: string, id: string) => [piModel, other, remote].find((m) => m.provider === provider && m.id === id),
+		getApiKeyAndHeaders: async (model: { provider: string }) => ({ ok: true, apiKey: model.provider === "llama-server" ? "local-key" : undefined, headers: { "x-extra": "1" } }),
 		streamSimple: (model: { provider: string; id: string }) => {
 			used.push(`${model.provider}/${model.id}`);
 			return { result: async () => ({ stopReason: "stop", content: [{ type: "text", text: "ok" }] }) };
@@ -55,5 +56,24 @@ assert.equal(provider.status().model, "llama-server/unsloth/Qwen3.5-9B");
 assert.equal(provider.status().follows, true);
 await provider.generate({ system: "s", user: "u" });
 assert.deepEqual(used, ["ollama/qwen3:8b", "llama-server/unsloth/Qwen3.5-9B"]);
+
+// The notebook's model: the browser's LLM unless the Settings name one.
+// OpenAI-compatible models are reached directly (pi's key as a header);
+// others through the text bridge.
+const direct = await provider.notebookTarget!();
+assert.equal(direct.kind, "openai");
+if (direct.kind === "openai") {
+	assert.equal(direct.v1, "http://127.0.0.1:8080/v1");
+	assert.equal(direct.model, "unsloth/Qwen3.5-9B");
+	assert.deepEqual(direct.headers, { "x-extra": "1", authorization: "Bearer local-key" });
+	assert.equal(direct.local, true);
+}
+updateStoredConfig({ notebookModel: "anthropic/claude-x" });
+const bridged = await provider.notebookTarget!();
+assert.equal(bridged.kind, "text");
+assert.equal(bridged.local, false);
+if (bridged.kind === "text") assert.equal(await bridged.complete("s", [{ role: "user", text: "u" }], undefined, AbortSignal.timeout(1000)), "ok");
+assert.equal(used.at(-1), "anthropic/claude-x");
+assert.equal(setModelCalls, 0);
 
 console.log("pimodel.test.ts: all assertions passed");

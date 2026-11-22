@@ -9,6 +9,8 @@
 import assert from "node:assert/strict";
 
 import {
+	chatLetters,
+	baseOfPdfHref,
 	type DialogContext,
 	type DialogEvent,
 	type DialogState,
@@ -1095,4 +1097,19 @@ console.log("dialog add-on tests ok");
 	assert.equal(rs.messages.length, before, "no card, no message");
 
 	console.log("dialog chat-menu tests ok");
+}
+
+// ---- paper letters: a chosen set of 2..8 papers is lettered in the order of the choice ----
+{
+	const answerMsg = (sites: string[], pdfUrls: Record<string, string>) => ({ id: 1, role: "answer", answer: { answer: { sites: sites.map((paper_key) => ({ paper_key })) }, hrefs: [], pdfUrls } });
+	const urls = { k1: "/pdf/one.pdf#page=2", k2: "/pdf/two.pdf", k3: "/pdf/three.pdf" };
+	// "two" is cited first but chosen second: it keeps B; an unchosen paper gets the next letter.
+	const chosen = { answers: { scope: ["one", "two"] }, messages: [answerMsg(["k2", "k1", "k3"], urls)] } as unknown as Parameters<typeof chatLetters>[0];
+	assert.deepEqual(chatLetters(chosen), { k2: "B", k1: "A", k3: "C" });
+	// The whole library: first-citation order as before.
+	const library = { answers: { scope: "library" }, messages: [answerMsg(["k2", "k1"], urls)] } as unknown as Parameters<typeof chatLetters>[0];
+	assert.deepEqual(chatLetters(library), { k2: "A", k1: "B" });
+	assert.equal(baseOfPdfHref("/base/pdf/My%20Paper.pdf#page=3"), "My Paper");
+	assert.equal(baseOfPdfHref("/files/x.html"), "");
+	console.log("dialog letter tests ok");
 }

@@ -47,8 +47,9 @@ const LINKS = new Set([
 ]);
 
 /** Not network addresses: local model servers in settings text, examples
- * in comments, the SVG namespace. */
-const NOT_REQUESTS = new Set(["127.0.0.1", "localhost", "example.com", "foo.bar", "www.w3.org"]);
+ * in comments, the SVG namespace, the uv install command the notebook
+ * window shows for copying (installed version only). */
+const NOT_REQUESTS = new Set(["127.0.0.1", "localhost", "example.com", "foo.bar", "www.w3.org", "astral.sh"]);
 
 const files = [
 	...moduleGraph(join(HERE, "demo", "worker.ts")),

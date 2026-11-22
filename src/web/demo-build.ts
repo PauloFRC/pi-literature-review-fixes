@@ -39,6 +39,7 @@ const SHIMS: Record<string, string> = {
 	"node:os": "small.js",
 	"node:url": "small.js",
 	"node:child_process": "small.js",
+	"node:net": "small.js",
 	"fast-xml-parser": "small.js",
 	unpdf: "small.js",
 };

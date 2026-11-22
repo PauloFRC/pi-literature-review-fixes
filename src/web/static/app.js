@@ -21,6 +21,7 @@
 	const PI_DEV_MARK_ALLOWED = false;
 
 	const state = {
+		paperHist: new Map(),
 		dialog: null,
 		/** Progress lines per job id (from the SSE stream). */
 		lines: new Map(),
@@ -176,18 +177,36 @@
 	/** One letter per paper for the whole conversation, in the order the
 	 * answers first cite them, so A stays the same paper in every answer
 	 * and on its tab. */
+	/** Up to this many chosen papers get their letters and PDF tabs in the
+	 * order of the choice, before any citation. Keep in step with
+	 * SEED_LETTERS_MAX in src/web/dialog.ts. */
+	const SEED_LETTERS_MAX = 8;
+	const letterOf = (n) => (n < 26 ? String.fromCharCode(65 + n) : `${String.fromCharCode(65 + Math.floor(n / 26) - 1)}${String.fromCharCode(65 + (n % 26))}`);
+	/** The library base name in a served PDF link ("/pdf/<base>.pdf#page=3"). */
+	function baseOfPdfHref(href) {
+		const match = href ? /\/pdf\/([^?#/]+?)\.pdf(?:[?#]|$)/i.exec(href) : null;
+		if (!match) return "";
+		try { return decodeURIComponent(match[1]); } catch { return match[1]; }
+	}
+	/** The chosen papers that are lettered (and tabbed) up front: a set of 2..8. */
+	function seedBases(view = state.dialog) {
+		const scope = view && view.answers && view.answers.scope;
+		return Array.isArray(scope) && scope.length >= 2 && scope.length <= SEED_LETTERS_MAX ? scope : [];
+	}
 	function paperLetters(view = state.dialog) {
 		const letters = new Map();
 		const papers = new Map();
+		const seeded = new Map(seedBases(view).map((base, i) => [base, letterOf(i)]));
+		let n = seeded.size;
 		for (const message of (view && view.messages) || []) {
 			if (message.role !== "answer" || !message.answer || !message.answer.answer) continue;
 			const round = message.answer.answer;
 			for (const site of round.sites || []) {
 				if (letters.has(site.paper_key)) continue;
-				const n = letters.size;
-				letters.set(site.paper_key, n < 26 ? String.fromCharCode(65 + n) : `${String.fromCharCode(65 + Math.floor(n / 26) - 1)}${String.fromCharCode(65 + (n % 26))}`);
+				const pdf = message.answer.pdfUrls && message.answer.pdfUrls[site.paper_key];
+				letters.set(site.paper_key, seeded.get(baseOfPdfHref(pdf)) || letterOf(n++));
 				const ref = (round.references || []).find((entry) => entry.key === site.paper_key);
-				if (ref) papers.set(site.paper_key, { ref, pdf: message.answer.pdfUrls && message.answer.pdfUrls[site.paper_key] });
+				if (ref) papers.set(site.paper_key, { ref, pdf });
 			}
 		}
 		state.letterPapers = papers;
@@ -246,11 +265,18 @@
 		if (onePdfChat()) {
 			state.panelClosedByUser = false;
 			showPdf(`${BASE}/pdf/${encodeURIComponent(state.dialog.answers.scope[0])}.pdf`, true);
-		} else closePanel();
+		} else if (chatSeeds().length && state.tabs.length) showPanelAgain(); // its papers' tabs (render opened them)
+		else closePanel();
 	}
+	/** Closes the panel and forgets what it showed: the title bar above the
+	 * chat and the right-edge handle follow the panel's PDF, so a hidden PDF
+	 * of the last conversation must not linger (folding keeps it). */
 	function closePanel() {
 		setPopup(false);
 		shell.classList.add("no-report");
+		state.report = { url: null, name: null };
+		state.seedKey = ""; // a chat's paper tabs open again on the next render
+		syncPaperInfoButton();
 	}
 	/** The open conversation is a chat on ONE PDF (from the library, or dropped). */
 	function onePdfChat(dialog = state.dialog) {
@@ -1072,7 +1098,10 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		renderModal(view, resultsView);
 		// Another conversation: the tabs of the last one go -- before the
 		// tabs of this one are opened below.
-		if (state.tabsSession !== view.chatSession) { clearTabs(); state.tabsSession = view.chatSession; }
+		if (state.tabsSession !== view.chatSession) { clearTabs(); state.tabsSession = view.chatSession; state.seedKey = ""; }
+		// A chat over a chosen set of papers: their PDFs as tabs A, B ... at once
+		// (again when the choice changes).
+		syncScopeTabs(view);
 		// A fresh answer while a PDF is open on the right: the PDF jumps to
 		// the first cited passage, marked (a click on any [n] shows another).
 		const answers = view.messages.filter((message) => message.role === "answer" && message.answer);
@@ -1987,6 +2016,9 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 	// under the box names the sources.
 	const freshChat = () => ({ whole: false, folders: new Set(), papers: new Set(), open: "", find: "", label: "" });
 	state.chat = freshChat();
+	// The rail's ticks: a selection of its own, used only through the menu
+	// of the counter next to "Library" (kept until cleared, not stored).
+	state.sel = freshChat();
 	const CHAT_ICON = {
 		library: '<path d="M4 4.5h3.5v15H4zM9.5 4.5H13v15H9.5zM15 5.2l3.3-.9 3.2 14.5-3.3.9z"/>',
 		folders: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
@@ -2035,7 +2067,7 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		return when.toDateString() === new Date().toDateString() ? hm : `${when.toLocaleDateString([], { day: "numeric", month: "short" })} ${hm}`;
 	}
 	/** The Report window: the parts to write. Resolves { summary, synthesis } or null. */
-	function reportPartsBox() {
+	function reportPartsBox({ write = false } = {}) {
 		return new Promise((resolve) => {
 			const a = state.dialog.answers;
 			const before = state.chat.reportPick || (a.report && a.report.parts) || { summary: false, synthesis: false };
@@ -2049,7 +2081,7 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 				row("summary", REPORT_PARTS.summary.label, before.summary, false, REPORT_PARTS.summary.title),
 				row("synthesis", REPORT_PARTS.synthesis.label, before.synthesis && count > 1, count < 2, count < 2 ? "Needs at least two papers" : REPORT_PARTS.synthesis.title),
 			].join("");
-			box.innerHTML = `<h3>Report on ${esc(label || "the whole library")} · ${pdfCount(count)}</h3><div class="askrows">${rows}</div><div class="modal-actions"><button type="button" class="primary" data-ok="1">${asked ? "Write report" : "Select"}</button><button type="button" data-ok="0">Cancel</button></div>`;
+			box.innerHTML = `<h3>Report on ${esc(label || "the whole library")} · ${pdfCount(count)}</h3><div class="askrows">${rows}</div><div class="modal-actions"><button type="button" class="primary" data-ok="1">${asked || write ? "Write report" : "Select"}</button><button type="button" data-ok="0">Cancel</button></div>`;
 			const ok = box.querySelector("[data-ok=\"1\"]");
 			const parts = () => ({ summary: box.querySelector("[data-part=summary]").checked, synthesis: box.querySelector("[data-part=synthesis]").checked });
 			// A question typed in the box counts: Send answers it first.
@@ -2112,7 +2144,9 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 	 * papers under the ticked folders plus the ticked papers, or the whole
 	 * library. chosen is false while nothing is ticked. */
 	function chatScope() {
-		const c = state.chat;
+		return scopeOf(state.chat);
+	}
+	function scopeOf(c) {
 		const lib = chatLib();
 		if (c.whole) return { scope: "library", label: "", count: lib.papers.length, chosen: true, bases: lib.papers.map((paper) => paper.base) };
 		const nodes = c.folders.size ? folderNodes().filter((entry) => c.folders.has(entry.node.path)) : [];
@@ -2173,7 +2207,7 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		const { label, count } = chatScope();
 		const pick = chatScope();
 		const pills = [!pick.chosen
-			? `<span class="pill ask" data-go="scope" title="Tick folders or papers in the library, or pick them here">${chatIcon("library")}No sources chosen</span>`
+			? `<span class="pill ask" data-go="scope" title="Tick papers or folders in the library, then choose “Paper chat” or “Use in this chat” from the counter next to “Library”">${chatIcon("library")}No sources chosen</span>`
 			: pick.scope === "library"
 				? `<span class="pill" data-go="scope" title="Whole library">${chatIcon("library")}Whole library · ${pdfCount(count)}<button type="button" class="x" data-clear="scope" aria-label="Clear the sources">×</button></span>`
 				: `<span class="pill" data-go="scope" title="${esc(label)}">${chatIcon(pick.folders ? "folders" : "papers")}${esc(label)} · ${pdfCount(count)}<button type="button" class="x" data-clear="scope" aria-label="Clear the sources">×</button></span>`];
@@ -2386,7 +2420,9 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 			const paths = new Set(folderNodes().map((entry) => entry.node.path));
 			const bases = new Set(lib.papers.map((paper) => paper.base));
 			const lastOk = last && ((last.whole) || (last.folders || []).some((path) => paths.has(path)) || (last.papers || []).some((base) => bases.has(base)));
+			const sel = selScope();
 			const radios = [
+				...(sel.count ? [{ id: "sel", label: `Your selection in the library`, hint: pdfCount(sel.count) }] : []),
 				...(lastOk ? [{ id: "last", label: last.whole ? "Whole library" : last.label || "Your last sources", hint: "used last time" }] : []),
 				{ id: "choose", label: "Choose folders or papers in the library" },
 				{ id: "whole", label: "Whole library", hint: pdfCount(lib.papers.length) },
@@ -2394,6 +2430,7 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 			const { button, radio } = await askBox({ title: "Which PDFs should answer this?", radios, buttons: [{ id: "ok", label: "Continue", primary: true }] });
 			if (!button) return false;
 			if (radio === "choose") { focusLibrary(); return false; }
+			if (radio === "sel") Object.assign(c, selAsChat());
 			if (radio === "whole") Object.assign(c, { whole: true, label: "" });
 			if (radio === "last") {
 				Object.assign(c, { whole: Boolean(last.whole), label: "" });
@@ -2728,7 +2765,38 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		const info = state.letterPapers && state.letterPapers.get(key);
 		const ref = info && info.ref;
 		const short = ref ? [authorsShort(ref.authors), ref.year].filter(Boolean).join(" ") || ref.title || key : key;
-		return ensureTab({ id: `paper:${key}`, badge: letters.get(key) || "", label: short, title: ref ? `${short} · ${ref.title || ""}` : key, home: info && info.pdf ? withPagemode(info.pdf) : "", closable: false });
+		// Keyed by the PDF's base, so a chosen paper's tab (opened up front) is reused.
+		const base = info && baseOfPdfHref(info.pdf);
+		return ensureTab({ id: `paper:${base || key}`, badge: letters.get(key) || "", label: short, title: ref ? `${short} · ${ref.title || ""}` : key, home: info && info.pdf ? withPagemode(info.pdf) : "", closable: false });
+	}
+	/** The papers a chat is over, for its tabs: the conversation's chosen set,
+	 * or -- before the first question sends it -- the chat's sources here. */
+	function chatSeeds(view = state.dialog) {
+		const chosen = seedBases(view);
+		if (chosen.length || !view || view.step !== "ask" || !state.chat) return chosen;
+		const pick = scopeOf(state.chat);
+		return Array.isArray(pick.scope) && pick.bases.length >= 2 && pick.bases.length <= SEED_LETTERS_MAX ? pick.bases : [];
+	}
+	/** Opens the chosen papers' tabs once per choice (not over notes or a notebook). */
+	function syncScopeTabs(view = state.dialog) {
+		const seeds = chatSeeds(view);
+		const key = seeds.join("\n");
+		if (seeds.length && state.seedKey !== key && $("notes").hidden && $("nbpane").hidden) showScopeTabs(seeds);
+		state.seedKey = key;
+	}
+	/** One tab per chosen paper, lettered A, B ... in the order given, the
+	 * first one shown: a chat, notes or a notebook over several papers. */
+	function showScopeTabs(bases) {
+		clearTabs();
+		bases.forEach((base, i) => {
+			const paper = chatLib().papers.find((entry) => entry.base === base);
+			const short = paper ? [authorsShort(paper.authors), paper.year].filter(Boolean).join(" ") || paper.title || base : base;
+			ensureTab({ id: `paper:${base}`, badge: letterOf(i), label: short, title: paper ? `${short} · ${paper.title || ""}` : base, home: withPagemode(`${BASE}/pdf/${encodeURIComponent(base)}.pdf`), closable: false });
+		});
+		if (!state.tabs.length) return;
+		state.panelClosedByUser = false;
+		activateTab(state.tabs[0].id);
+		shell.classList.remove("no-report");
 	}
 	function openPaperTab(key, href) {
 		const tab = paperTab(key);
@@ -2885,7 +2953,7 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 	const historyOpen = () => $("hist-1").open || $("hist-2").open;
 
 	/** Pen: write a note; pen on a page: the paper has a note. */
-	const ICON_NOTE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>';
+	const ICON_NB = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8z"/><path d="M14 3v5h5"/><path d="M10 12.5l-2 2 2 2M14 12.5l2 2-2 2"/></svg>';
 	const ICON_NOTE_DOC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21H11"/><path d="M13 3l5 5v2"/><path d="M8.5 9h4M8.5 12.5h4"/><path d="M14 21h2.5l5-5-2.5-2.5-5 5z"/></svg>';
 	const ICON_INFO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/></svg>';
 	const ICON_REVEAL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-8 8M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>';
@@ -2935,10 +3003,11 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		const embed = state.lib && state.lib.embeddingModel;
 		const indexed = (paper) => Boolean(paper.index && (!embed || paper.index.model === embed));
 		const noted = new Set((state.lib && state.lib.noted) || []);
+		const nbs = new Set((state.lib && state.lib.notebooks) || []);
 		const item = (paper) => {
 			const lead = [paper.year, authorsShort(paper.authors)].filter(Boolean).join(" ");
 			const fresh = !indexed(paper);
-			return `<a class="item paper ${fresh ? "noidx" : ""}" data-url="${esc(paper.pdfUrl)}" data-name="${esc(paper.base)}.pdf" data-base="${esc(paper.base)}" title="${esc(paper.title || paper.base)}${fresh ? " (not indexed yet)" : ""}"><label class="tickhit"><input type="checkbox" class="tick" data-tick-paper="${esc(paper.base)}" aria-label="Use as a source"></label><span>${lead ? `${esc(lead)} · ` : ""}${esc(paper.title || paper.base)}</span><button type="button" class="newchat note${noted.has(paper.base) ? " noted" : ""}" data-note="${esc(paper.base)}" title="${noted.has(paper.base) ? "Your notes on this paper" : "Write notes on this paper"}" aria-label="Notes on this paper">${noted.has(paper.base) ? ICON_NOTE_DOC : ICON_NOTE}</button><button type="button" class="newchat info" data-info="${esc(paper.base)}" title="About this paper: citations, journal, abstract" aria-label="About this paper">${ICON_INFO}</button><button type="button" class="newchat" data-newchat="${esc(paper.base)}" title="New chat about this PDF" aria-label="New chat about this PDF">+</button></a>`;
+			return `<a class="item paper ${fresh ? "noidx" : ""}" data-url="${esc(paper.pdfUrl)}" data-name="${esc(paper.base)}.pdf" data-base="${esc(paper.base)}" data-tip="${esc(paper.title || paper.base)}${fresh ? " (not indexed yet)" : ""}"><label class="tickhit"><input type="checkbox" class="tick" data-tick-paper="${esc(paper.base)}" aria-label="Use as a source"></label><span>${lead ? `${esc(lead)} · ` : ""}${esc(paper.title || paper.base)}</span><span class="acts"><button type="button" class="newchat rchat${(state.paperHist.get(paper.base) || {}).chats ? " has" : ""}" data-row-chat="${esc(paper.base)}" title="AI paper chat: ask the AI model about this paper (continues its newest chat)" aria-label="AI paper chat">${selSvg("chat")}</button><button type="button" class="newchat rreport${(state.paperHist.get(paper.base) || {}).report ? " has" : ""}" data-row-report="${esc(paper.base)}" title="AI paper report: the AI model writes a report on this paper" aria-label="AI paper report">${selSvg("report")}</button><button type="button" class="newchat note${noted.has(paper.base) ? " has" : ""}" data-note="${esc(paper.base)}" title="${noted.has(paper.base) ? "Open notes editor: your notes on this paper" : "Open notes editor: write notes on this paper"}" aria-label="Open notes editor">${ICON_NOTE_DOC}</button><button type="button" class="newchat nb${nbs.has(paper.base) ? " has" : ""}" data-nb="${esc(paper.base)}" title="${nbs.has(paper.base) ? "Open notebook: this paper's notebook" : "Open notebook: a marimo notebook on this paper"}" aria-label="Open notebook">${ICON_NB}</button></span></a>`;
 		};
 		const node = (entry, name, depth) => {
 			const children = [...entry.children.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([part, child]) => node(child, part, depth + 1)).join("");
@@ -2966,6 +3035,7 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 			syncLibraryTicks();
 			renderIndexing(data.indexing);
 			filterLibrary();
+			loadCollections();
 		} catch (error) {
 			box.innerHTML = `<div class="rail-note">${esc(error.message)}</div>`;
 		}
@@ -2985,7 +3055,7 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 			const fresh = !(paper.index && (!embed || paper.index.model === embed));
 			const row = rows.get(paper.base);
 			row.classList.toggle("noidx", fresh);
-			row.title = `${paper.title || paper.base}${fresh ? " (not indexed yet)" : ""}`;
+			row.dataset.tip = `${paper.title || paper.base}${fresh ? " (not indexed yet)" : ""}`;
 		}
 		renderIndexing(data.indexing);
 	}
@@ -3150,9 +3220,11 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		BASE, esc, get, post, toast, shell,
 		demo: () => isDemo(),
 		install: (title, text) => installBox(title, text),
-		/** The PDF viewer showing `base` (clips, selected text), else null. */
+		/** The PDF viewer showing `base` (clips, selected text), else null; a
+		 * collection's note takes the PDF of any of its papers. */
 		viewer: (base) => {
-			if (panelPaperBase() !== base || frame.hidden) return null;
+			const shown = panelPaperBase();
+			if (!shown || frame.hidden || (shown !== base && !(isCollKey(base) && collPapers(base).includes(shown)))) return null;
 			try { return frame.contentWindow.plrViewer || null; } catch { return null; }
 		},
 		/** "Author Year" of a paper for captions and quotes (from the library record). */
@@ -3161,35 +3233,60 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 			const label = paper ? [authorsShort(paper.authors), paper.year].filter(Boolean).join(" ") : "";
 			return label || base;
 		},
-		showPage: (base, page) => { state.panelClosedByUser = false; showPdf(`${BASE}/pdf/${encodeURIComponent(base)}.pdf#page=${page}`); },
+		showPage: (base, page) => { const real = isCollKey(base) ? panelPaperBase() : base; if (!real) return; state.panelClosedByUser = false; showPdf(`${BASE}/pdf/${encodeURIComponent(real)}.pdf#page=${page}`); },
+		/** The paper a clip or quote comes from: the note's own, or for a
+		 * collection the PDF shown on the right. */
+		pdfBase: (base) => (isCollKey(base) ? panelPaperBase() || base : base),
+		/** The papers whose details "Insert paper details" adds. */
+		paperBases: (base) => (isCollKey(base) ? collPapers(base) : [base]),
 		noted: (base) => {
-			if (!state.lib) return;
+			if (!state.lib || isCollKey(base)) return;
 			const list = state.lib.noted || (state.lib.noted = []);
 			if (list.includes(base)) return;
 			list.push(base);
 			const pen = $("rail-library-list").querySelector(`[data-note="${CSS.escape(base)}"]`);
-			if (pen) { pen.classList.add("noted"); pen.title = "Your notes on this paper"; pen.innerHTML = ICON_NOTE_DOC; }
+			if (pen) { pen.classList.add("has"); pen.title = "Open notes editor: your notes on this paper"; }
 		},
 	})).catch((error) => { notesModule = null; throw error; }));
 	const notesOpen = () => !$("notes").hidden;
 	function paperLabel(base) {
+		if (isCollKey(base)) { const coll = collByKey(base); return coll ? coll.name : "Notes"; }
 		const paper = state.lib && state.lib.papers.find((entry) => entry.base === base);
 		if (!paper) return base;
 		const lead = [authorsShort(paper.authors), paper.year].filter(Boolean).join(" ");
 		return [lead, paper.title || base].filter(Boolean).join(" · ");
 	}
-	/** The notes of a library paper, its PDF beside them. */
-	async function openNotes(base) {
-		if (isDemo() && !state.lib) await loadLibrary();
-		if (panelPaperBase() !== base) { state.panelClosedByUser = false; showPdf(`${BASE}/pdf/${encodeURIComponent(base)}.pdf`); }
+	/** The PDF beside a paper's notes or notebook: its own; beside a
+	 * collection's, the PDF shown when it is one of the collection's papers,
+	 * else the first paper's. */
+	function showSubjectPdf(base) {
+		if (isCollKey(base)) {
+			const papers = collPapers(base);
+			if (papers.length >= 2 && papers.length <= SEED_LETTERS_MAX) {
+				if (papers.every((paper) => state.tabs.some((tab) => tab.id === `paper:${paper}`))) showPanelAgain();
+				else showScopeTabs(papers);
+				return;
+			}
+		}
+		const real = isCollKey(base) ? (collPapers(base).includes(panelPaperBase()) ? panelPaperBase() : collPapers(base)[0]) : base;
+		if (!real) return;
+		if (panelPaperBase() !== real) { state.panelClosedByUser = false; showPdf(`${BASE}/pdf/${encodeURIComponent(real)}.pdf`); }
 		else showPanelAgain();
+	}
+	/** The notes of a library paper or a collection ("@<id>"), the PDF beside them. */
+	async function openNotes(base) {
+		if (nbOpen()) showNbPane(false);
+		if (isDemo() && !state.lib) await loadLibrary();
+		showSubjectPdf(base);
 		try {
 			const notes = await loadNotes();
+			state.notesKey = base;
 			await notes.open(base, paperLabel(base));
 		} catch (error) { toast(`The notepad did not open: ${error.message}`); }
 		syncViewbar();
 	}
 	async function closeNotes() {
+		if (nbOpen()) showNbPane(false);
 		if (!notesModule || !notesOpen()) return;
 		await (await notesModule).close();
 		syncViewbar();
@@ -3198,29 +3295,383 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 	function syncViewbar() {
 		const base = panelPaperBase();
 		const bar = $("viewbar-chat");
-		bar.hidden = !base || notesOpen();
-		if (base) $("viewbar-label").textContent = paperLabel(base);
+		bar.hidden = !base || notesOpen() || nbOpen();
+		// A chat over several chosen papers: the bar names them all; a new
+		// chat and the earlier chats belong to one paper only.
+		const seeds = chatSeeds();
+		const several = seeds.length > 0 && seeds.includes(base);
+		$("btn-paper-newchat").hidden = several;
+		$("btn-paper-history").hidden = several;
+		if (base) $("viewbar-label").textContent = several ? sharedName(seeds) : paperLabel(base);
 	}
 	document.addEventListener("click", async (event) => {
 		const tab = event.target.closest(".viewtabs [data-view]");
 		if (!tab || tab.classList.contains("on")) return;
-		const base = notesOpen() && notesModule ? (await notesModule).base() : panelPaperBase();
+		const base = nbOpen() ? nb.base : notesOpen() && notesModule ? (await notesModule).base() : panelPaperBase();
 		if (!base) return;
+		// From a chat over several chosen papers: their shared notes or notebook.
+		const seeds = !nbOpen() && !notesOpen() ? chatSeeds() : [];
+		if (seeds.length && seeds.includes(base) && tab.dataset.view !== "chat") return selOpen(tab.dataset.view, seeds);
+		if (tab.dataset.view === "notebook") return openNotebook(base);
 		if (tab.dataset.view === "notes") return openNotes(base);
 		await closeNotes();
+		// A collection: back to the chat that is open.
+		if (isCollKey(base)) return;
 		// Back to the chat: this paper's chat, unless the open one is about it.
 		if (!(onePdfChat() && state.dialog.answers.scope[0] === base)) await openPaperChat(base);
 	});
 	// The paper's title above the chat or the notepad shows its PDF again.
 	async function showPaperPdf(base) {
 		if (!base) return;
+		if (isCollKey(base)) { showSubjectPdf(base); return; }
 		if (panelPaperBase() === base) showPanelAgain();
 		else { state.panelClosedByUser = false; showPdf(`${BASE}/pdf/${encodeURIComponent(base)}.pdf`); }
 	}
 	$("viewbar-label").addEventListener("click", () => showPaperPdf(panelPaperBase()));
+	// Above a paper's chat: a blank new chat about it, and its earlier chats.
+	$("btn-paper-newchat").addEventListener("click", async () => {
+		const base = panelPaperBase();
+		if (!base) return;
+		setPaperHistory(false);
+		showPdf(`${BASE}/pdf/${encodeURIComponent(base)}.pdf`, true);
+		await openPaperChat(base, true);
+	});
+	function setPaperHistory(open) {
+		$("paper-history-menu").hidden = !open;
+		$("btn-paper-history").setAttribute("aria-expanded", String(open));
+	}
+	$("btn-paper-history").addEventListener("click", async (event) => {
+		event.stopPropagation();
+		const menu = $("paper-history-menu");
+		if (!menu.hidden) return setPaperHistory(false);
+		const base = panelPaperBase();
+		if (!base) return;
+		let chats = [];
+		try { chats = ((await get(BASE + "/api/history")).history || []).filter((entry) => entry.paper === base); } catch (error) { toast(error.message); return; }
+		const when = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? "" : d.toLocaleString(undefined, { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }); };
+		const count = (n) => (n ? ` · ${n} question${n === 1 ? "" : "s"}` : "");
+		menu.innerHTML = chats.length
+			? chats.map((entry) => `<button type="button" role="menuitem" class="${entry.current ? "current" : ""}" data-paper-history="${esc(entry.id)}"${entry.current ? ' aria-current="true"' : ""} title="${esc(entry.ask || "")}"><span class="q">${esc(entry.ask || "No question yet")}</span><small>${esc(when(entry.computed || entry.started))}${count(entry.asks)}${entry.current ? " · open" : ""}</small></button>`).join("")
+			: '<span class="none">No earlier chats about this paper</span>';
+		setPaperHistory(true);
+	});
+	$("paper-history-menu").addEventListener("click", async (event) => {
+		const pick = event.target.closest("[data-paper-history]");
+		if (!pick) return;
+		setPaperHistory(false);
+		if (pick.classList.contains("current")) return;
+		try {
+			state.dialog = await post(BASE + "/api/history/open", { id: pick.dataset.paperHistory });
+			render();
+			loadHistory();
+			showConversationPdf();
+		} catch (error) { toast(error.message); }
+	});
+	document.addEventListener("click", (event) => { if (!$("paper-history-menu").hidden && !event.target.closest("#paper-history-menu, #btn-paper-history")) setPaperHistory(false); });
+	document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !$("paper-history-menu").hidden) setPaperHistory(false); });
 	$("notes-title").addEventListener("click", async () => showPaperPdf(notesModule ? (await notesModule).base() : panelPaperBase()));
 	$("btn-rail-notes").addEventListener("click", () => $("btn-rail").click());
 	$("btn-paper-info").addEventListener("click", () => { const base = panelPaperBase(); if (base) showPaperInfo(base); });
+
+	/* ---------------- paper notebooks (marimo; /api/notebook) ---------------- */
+	/** The open notebook view: paper, notebook file, the paper's info. */
+	const nb = { base: null, file: null, info: null, poll: 0, beat: 0 };
+	function nbOpen() { return !$("nbpane").hidden; }
+	const nbQuery = (base) => `base=${encodeURIComponent(base)}`;
+	/** The notebook view replaces the chat column; the PDF stays in the
+	 * panel. Hiding keeps marimo's page loaded (no restart on switching). */
+	function showNbPane(show) {
+		$("nbpane").hidden = !show;
+		shell.classList.toggle("nb-open", show);
+		if (!show) { clearInterval(nb.beat); nb.beat = 0; }
+		syncViewbar();
+	}
+	function nbStatus(text, error = false) {
+		const box = $("nb-status");
+		box.hidden = false;
+		box.classList.toggle("error", error);
+		box.classList.toggle("busy", !error);
+		box.textContent = text;
+	}
+	/** uv builds every notebook's Python environment; nothing is installed for the user. */
+	function uvBox(platform) {
+		const command = platform === "win32"
+			? 'powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"'
+			: "curl -LsSf https://astral.sh/uv/install.sh | sh";
+		let box = document.getElementById("uvbox");
+		if (!box) { box = document.createElement("dialog"); box.id = "uvbox"; box.className = "modal"; document.body.appendChild(box); }
+		box.innerHTML = `<h3>Notebooks need uv</h3><p>uv (astral.sh) builds each notebook's own Python environment. Install it once in a terminal, then open the notebook again:</p><pre class="cmdline">${esc(command)}</pre><div class="modal-actions"><button type="button" class="primary" data-copy>Copy</button><button type="button" data-close>Close</button></div>`;
+		box.onclick = async (event) => {
+			if (event.target.closest("[data-copy]")) { try { await navigator.clipboard.writeText(command); toast("Copied"); } catch { /* the text stays selectable */ } }
+			if (event.target.closest("[data-close]")) box.close();
+		};
+		box.showModal();
+	}
+	const AGENTS_LABELS = { paper: "Paper details", pdf: "PDF path", sections: "Method sections", note: "Your note", rules: "Working rules" };
+	const AGENTS_TIPS = { paper: "Title, authors, year, DOI from your library", pdf: "Where the PDF lies, so the agent can read it", sections: "The ticked sections with their pages", note: "Your notes on this paper", rules: "Short working rules for the agent (no invented data or citations, marimo's one-cell rule)" };
+	/**
+	 * The setup window: the paper's outline with ticks (the user says which
+	 * sections are the method) and the switch that gives them to marimo's
+	 * chat, packages, AGENTS.md. mode "sections" shows the sections only
+	 * (saved for the paper's folder, applies to the next chat message).
+	 * Resolves the new notebook's file name, true after saving, null on
+	 * cancel.
+	 */
+	function setupNotebook(base, info, mode = "create") {
+		return new Promise((resolve) => {
+			let box = document.getElementById("nbsetup");
+			if (!box) { box = document.createElement("dialog"); box.id = "nbsetup"; box.className = "modal nbsetup"; document.body.appendChild(box); }
+			const create = mode === "create";
+			const packages = create ? `<div class="nbgroup"><b title="Installed when the notebook first starts; more can be added later inside marimo">Packages</b><div class="nbpkgs">${info.packages.map((pkg) => `<label><input type="checkbox" data-pkg="${esc(pkg.id)}" ${pkg.preset ? "checked" : ""}>${esc(pkg.id)}</label>`).join("")}</div></div>` : "";
+			const sandbox = info.tools.sandbox && info.sandbox;
+			const agents = create ? `<div class="nbgroup"><label class="nbswitch" title="A file for agents in a terminal (Claude Code, pi, Codex ...) opened in this folder"><input type="checkbox" id="nbs-agents">AGENTS.md</label><div class="nbparts" id="nbs-parts" hidden>${info.agentsParts.map((part) => `<label title="${esc(AGENTS_TIPS[part] || "")}"><input type="checkbox" data-part="${esc(part)}" ${part === "rules" ? "" : "checked"}>${esc(AGENTS_LABELS[part] || part)}</label>`).join("")}<details class="nbpreview" id="nbs-preview"><summary>Preview</summary><pre></pre></details></div></div>
+				<div class="nbgroup nbsafe-row" title="${sandbox ? "marimo may write only into this paper's notebook folder; your keys, notes and other folders stay hidden" : info.tools.platform === "linux" ? "Off in the Settings, or bubblewrap is not available here" : "No sandbox on this system: the notebook's code can reach your files like any program you run"}"><b>Sandbox</b><span>${sandbox ? "on" : "off"}</span></div>` : "";
+			const saved = info.llm;
+			const methodsOn = saved ? saved.methods : true;
+			box.innerHTML = `<h3>${create ? (info.collection ? `New notebook · ${esc(info.collection.name)}` : "New notebook") : "Method sections for the LLM"}</h3>
+				<div class="nbgroup"><div class="nbsechead"><label class="nbswitch" title="Every message in marimo's chat carries the ticked sections (PDF text with pages) in its system message; nothing is written into the notebook"><input type="checkbox" id="nbs-methods" ${methodsOn ? "checked" : ""}>Give the LLM the method sections</label><span class="nbwords" id="nbs-words"></span></div><div class="nbsections" id="nbs-list"><span class="spin"></span></div></div>
+				${packages}${agents}
+				<p class="hint error" id="nbs-error"></p>
+				<div class="modal-actions"><button type="button" class="primary" data-nbs="ok" disabled>${create ? "Create notebook" : "Save"}</button><button type="button" data-nbs="">Cancel</button></div>`;
+			const list = box.querySelector("#nbs-list");
+			// A collection: the sections of every paper, grouped by paper.
+			const coll = info.collection || null;
+			let sections = [];
+			const ticked = () => {
+				if (!coll) return [...list.querySelectorAll("input[data-sec]:checked")].map((input) => input.dataset.sec);
+				const out = {};
+				for (const input of list.querySelectorAll("input[data-sec]:checked")) (out[input.dataset.paper] ||= []).push(input.dataset.sec);
+				return out;
+			};
+			const methods = () => box.querySelector("#nbs-methods").checked;
+			const words = () => {
+				const on = [...list.querySelectorAll("input[data-sec]:checked")].map((input) => `${input.dataset.paper || ""}\n${input.dataset.sec}`);
+				const ids = new Set(on);
+				const total = sections.filter((section) => ids.has(`${section.paper || ""}\n${section.id}`)).reduce((sum, section) => sum + section.words, 0);
+				const span = box.querySelector("#nbs-words");
+				const enabled = methods();
+				span.textContent = total ? `${total.toLocaleString()} words · ~${Math.round(total * 1.35).toLocaleString()} tokens` : "";
+				span.classList.toggle("off", !enabled);
+				span.classList.toggle("warn", enabled && total > 3000);
+				span.title = !enabled ? "Switched off: the chat gets none of these sections" : total > 3000 ? "Every chat message carries these sections; a small local model has room for about 3000 words" : "Sent with every chat message";
+				list.classList.toggle("off", !enabled);
+			};
+			const preview = async () => {
+				const details = box.querySelector("#nbs-preview");
+				if (!details || !details.open) return;
+				const parts = [...box.querySelectorAll("input[data-part]:checked")].map((input) => input.dataset.part);
+				try { details.querySelector("pre").textContent = (await post(`${BASE}/api/notebook/agents-preview`, { base, sections: ticked(), parts })).text; } catch (error) { details.querySelector("pre").textContent = error.message; }
+			};
+			const rowHtml = (section, on, paper = "") => `<label class="lvl${Math.min(section.level, 4)}" title="${esc(section.title)} (p. ${section.page})"><input type="checkbox" data-sec="${esc(section.id)}" ${paper ? `data-paper="${esc(paper)}"` : ""} data-level="${section.level}" ${on ? "checked" : ""}><span class="t">${esc(section.title)}</span><small>p. ${section.page} · ${section.words}</small></label>`;
+			const loaded = coll
+				// Nothing is ticked at first for a collection: several papers fill a small model fast.
+				? Promise.all(coll.papers.map((paper) => get(`${BASE}/api/notebook/outline?${nbQuery(base)}&paper=${encodeURIComponent(paper)}`).then((outline) => ({ paper, outline }), (error) => ({ paper, error })))).then((all) => {
+					sections = all.flatMap(({ paper, outline }) => (outline ? outline.sections.map((section) => ({ ...section, paper })) : []));
+					const savedOf = (paper) => new Set(((saved && saved.papers) || []).find((entry) => entry.base === paper)?.sections.map((entry) => `${entry.id}\n${entry.title}`) || []);
+					list.innerHTML = all.map(({ paper, outline, error }) => {
+						const keep = savedOf(paper);
+						const rows = outline ? outline.sections.map((section) => rowHtml(section, keep.has(`${section.id}\n${section.title}`), paper)).join("") || "<span>No text found in this PDF.</span>" : `<span>${esc(error.message)}</span>`;
+						return `<div class="nbpaper"><b title="${esc(paperLabel(paper))}">${esc(paperLabel(paper))}</b>${rows}</div>`;
+					}).join("");
+				})
+				: get(`${BASE}/api/notebook/outline?${nbQuery(base)}`).then((outline) => {
+					sections = outline.sections;
+					list.classList.toggle("pages", outline.kind === "pages");
+					const savedIds = saved ? new Set(saved.sections.filter((entry) => sections.some((section) => section.id === entry.id && section.title === entry.title)).map((entry) => entry.id)) : null;
+					list.innerHTML = sections.map((section) => rowHtml(section, savedIds ? savedIds.has(section.id) : section.preselect)).join("") || "<span>No text found in this PDF.</span>";
+				});
+			loaded.then(() => {
+				box.querySelector("[data-nbs=ok]").disabled = false;
+				words();
+			}).catch((error) => {
+				list.textContent = error.message;
+				box.querySelector("[data-nbs=ok]").disabled = !create;
+			});
+			// A ticked section ticks its subsections.
+			list.onchange = (event) => {
+				const input = event.target.closest("input[data-sec]");
+				if (input) {
+					const level = Number(input.dataset.level);
+					for (let next = input.closest("label").nextElementSibling; next; next = next.nextElementSibling) {
+						const child = next.querySelector("input[data-sec]");
+						if (!child || Number(child.dataset.level) <= level) break;
+						child.checked = input.checked;
+					}
+				}
+				words();
+				preview();
+			};
+			box.onchange = (event) => {
+				if (event.target.id === "nbs-methods") words();
+				if (event.target.id === "nbs-agents") box.querySelector("#nbs-parts").hidden = !event.target.checked;
+				if (event.target.matches("input[data-part]")) preview();
+			};
+			const details = box.querySelector("#nbs-preview");
+			if (details) details.addEventListener("toggle", preview);
+			const done = (value) => { box.close(); resolve(value); };
+			box.onclick = async (event) => {
+				const button = event.target.closest("[data-nbs]");
+				if (!button) return;
+				if (!button.dataset.nbs) return done(null);
+				button.disabled = true;
+				box.querySelector("#nbs-error").textContent = "";
+				try {
+					if (create) {
+						const agentsOn = box.querySelector("#nbs-agents").checked;
+						const reply = await post(`${BASE}/api/notebook/create`, {
+							base,
+							sections: ticked(),
+							methods: methods(),
+							packages: [...box.querySelectorAll("input[data-pkg]:checked")].map((input) => input.dataset.pkg),
+							agents: agentsOn ? [...box.querySelectorAll("input[data-part]:checked")].map((input) => input.dataset.part) : null,
+						});
+						done(reply.file);
+					} else {
+						const reply = await post(`${BASE}/api/notebook/sections`, { base, methods: methods(), sections: ticked() });
+						info.llm = reply.llm;
+						done(true);
+					}
+				} catch (error) {
+					box.querySelector("#nbs-error").textContent = error.message;
+					button.disabled = false;
+				}
+			};
+			box.oncancel = (event) => { event.preventDefault(); done(null); };
+			box.showModal();
+		});
+	}
+	/** The dot beside "LLM" in the notebook head: the model marimo's "LLM"
+	 * entries reach (read afresh), green = a local server answers or an
+	 * online service, red = a local server does not answer or no model. */
+	async function syncNbLlm() {
+		const dot = $("dot-nb-llm");
+		const button = $("btn-nb-llm");
+		let llm;
+		try { llm = await get(`${BASE}/api/notebook/llm`); } catch (error) { llm = { model: null, error: error.message }; }
+		dot.className = `dot${!llm.model || llm.reachable === false ? " bad" : ""}`;
+		const where = !llm.model ? "" : llm.local ? (llm.reachable === false ? ", local, the server does not answer" : ", local") : ", online service (data leaves this machine)";
+		const source = llm.own ? "Coding Notebook LLM in the Settings" : "same as the Main LLM";
+		button.title = llm.model
+			? `marimo's "LLM" entries use ${llm.model}${where} (${source}). Click for the Settings.`
+			: `No model for marimo's chat: ${llm.error || "choose one in the Settings"}. Click for the Settings.`;
+	}
+	$("btn-nb-llm").addEventListener("click", () => openSettingsAt("set-notebook-model"));
+	function fillNbHead() {
+		const info = nb.info;
+		$("nb-title").textContent = paperLabel(nb.base);
+		$("nb-title").title = "Show the PDF";
+		const select = $("nb-file");
+		select.innerHTML = info.notebooks.map((file) => `<option value="${esc(file.name)}">${esc(file.name)}</option>`).join("");
+		select.value = nb.file || "";
+		select.hidden = info.notebooks.length < 2;
+	}
+	/**
+	 * One plain line for marimo's start: uv rebuilds the notebook's
+	 * environment from its cache on every start, so its raw lines read like
+	 * an install. Only a real download (first start, a new package release)
+	 * is named as such.
+	 */
+	function nbStartLine(log) {
+		const last = log.length ? log[log.length - 1] : "";
+		const download = /^Downloading\s+(\S+)/.exec(last);
+		if (download) return `Downloading ${download[1]} (once, later starts use the saved copy) ...`;
+		return "Preparing the Python environment ...";
+	}
+	/** Start (or reach) marimo for a notebook and show it. */
+	async function startNotebook(file) {
+		nb.file = file;
+		fillNbHead();
+		const frame = $("nb-frame");
+		const seq = ++nb.poll;
+		nbStatus("Starting the notebook ...");
+		frame.hidden = true;
+		let view;
+		try { view = await post(`${BASE}/api/notebook/open`, { base: nb.base, file }); } catch (error) { return nbStatus(error.message, true); }
+		while (view.state === "starting" && seq === nb.poll) {
+			nbStatus(`Starting the notebook ...\n${nbStartLine(view.log || [])}`);
+			await new Promise((done) => setTimeout(done, 900));
+			try { view = await get(`${BASE}/api/notebook/status?${nbQuery(nb.base)}&file=${encodeURIComponent(file)}`); } catch { break; }
+		}
+		if (seq !== nb.poll) return;
+		if (view.state !== "ready") return nbStatus(`marimo did not start: ${view.error || "unknown error"}${view.log && view.log.length ? `\n\n${view.log.slice(-8).join("\n")}` : ""}`, true);
+		$("nb-status").hidden = true;
+		if (frame.dataset.src !== view.url) { frame.dataset.src = view.url; frame.src = view.url; }
+		frame.hidden = false;
+		const safe = $("nb-safe");
+		safe.hidden = view.sandboxed;
+		safe.textContent = "no sandbox";
+		safe.title = "This notebook's code runs without a sandbox (Settings, or not available on this system)";
+		// While the notebook is shown, a sign of life keeps marimo from the idle stop.
+		clearInterval(nb.beat);
+		nb.beat = setInterval(() => { if (nbOpen()) syncNbLlm(); if (nbOpen() && nb.file) get(`${BASE}/api/notebook/status?${nbQuery(nb.base)}&file=${encodeURIComponent(nb.file)}`).catch(() => {}); }, 60_000);
+	}
+	/** The paper's notebook beside its PDF: the setup window first when it has none. */
+	async function openNotebook(base) {
+		if (isDemo()) return installBox("Paper notebooks", "A notebook per paper runs marimo with your own model on your computer: install pi-literature-review to use it.");
+		showSubjectPdf(base);
+		let info;
+		try { info = await get(`${BASE}/api/notebook?${nbQuery(base)}`); } catch (error) { toast(error.message); return; }
+		if (!info.tools.uv) return uvBox(info.tools.platform);
+		let file = nb.base === base && nb.file && info.notebooks.some((entry) => entry.name === nb.file) ? nb.file : info.notebooks[0] && info.notebooks[0].name;
+		if (!file) {
+			file = await setupNotebook(base, info, "create");
+			if (!file) return;
+			try { info = await get(`${BASE}/api/notebook?${nbQuery(base)}`); } catch (error) { toast(error.message); return; }
+			markNotebook(base);
+		}
+		if (notesOpen() && notesModule) await (await notesModule).close();
+		nb.base = base;
+		nb.info = info;
+		showNbPane(true);
+		syncNbLlm();
+		await startNotebook(file);
+	}
+	/** The notebook symbol stays in the library row once a paper has one. */
+	function markNotebook(base) {
+		if (isCollKey(base)) { loadCollections(); return; }
+		if (!state.lib) return;
+		const list = state.lib.notebooks || (state.lib.notebooks = []);
+		if (!list.includes(base)) list.push(base);
+		const button = $("rail-library-list").querySelector(`[data-nb="${CSS.escape(base)}"]`);
+		if (button) { button.classList.add("has"); button.title = "Open notebook: this paper's notebook"; }
+	}
+	$("nb-file").addEventListener("change", () => startNotebook($("nb-file").value));
+	$("btn-nb-new").addEventListener("click", async () => {
+		if (!nb.base) return;
+		const file = await setupNotebook(nb.base, nb.info, "create");
+		if (!file) return;
+		try { nb.info = await get(`${BASE}/api/notebook?${nbQuery(nb.base)}`); } catch { /* the list refreshes on the next open */ }
+		await startNotebook(file);
+	});
+	$("btn-nb-sections").addEventListener("click", async () => {
+		if (!nb.base || !nb.file) return;
+		if (await setupNotebook(nb.base, nb.info, "sections")) toast("Saved; applies to the next chat message");
+	});
+	$("btn-nb-head").addEventListener("click", async () => {
+		if (!nb.base || !nb.file) return;
+		try {
+			const reply = await post(`${BASE}/api/notebook/head`, { base: nb.base, file: nb.file });
+			toast(reply.changed ? "Paper details inserted at the top; marimo reloads the notebook" : "The paper details are already at the top");
+		} catch (error) { toast(error.message); }
+	});
+	$("btn-nb-folder").addEventListener("click", async () => {
+		try { await post(`${BASE}/api/notebook/reveal`, { base: nb.base }); } catch (error) { toast(error.message); }
+	});
+	$("nb-title").addEventListener("click", () => showPaperPdf(nb.base));
+	$("btn-rail-nb").addEventListener("click", () => $("btn-rail").click());
+	// The terminal button beside the view tabs: a system terminal in the
+	// paper's notebook folder (the folder is created when missing).
+	document.addEventListener("click", async (event) => {
+		const button = event.target.closest("[data-terminal]");
+		if (!button) return;
+		if (isDemo()) return installBox("Terminal", "The terminal opens in the paper's notebook folder of the installed version.");
+		const base = nbOpen() ? nb.base : notesOpen() && notesModule ? (await notesModule).base() : panelPaperBase();
+		if (!base) return;
+		try {
+			const reply = await post(`${BASE}/api/notebook/terminal`, { base });
+			toast(`Terminal opened in ${reply.folder}`);
+		} catch (error) { toast(error.message); }
+	});
 
 	/** Add a PDF folder: the system's folder window, else the typed path in Settings. */
 	async function addFolder(path) {
@@ -3242,10 +3693,12 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		}
 	}
 	$("btn-add-folder").addEventListener("click", async () => { if (await addFolder()) $("rail-library").open = true; });
-	/** The rail's boxes show the chat's sources: a ticked folder ticks
-	 * (and locks) everything under it. */
+	/** The rail's boxes show the selection (not the chat's sources): a
+	 * ticked folder ticks (and locks) everything under it. */
 	function syncLibraryTicks() {
-		const c = state.chat;
+		const c = state.sel;
+		syncSelCount();
+		resyncRowActs();
 		const box = $("rail-library-list");
 		const ticked = (path) => !c.whole && [...c.folders].some((folder) => path === folder || isInside(path, folder));
 		box.classList.toggle("has-ticks", c.whole || c.folders.size > 0 || c.papers.size > 0);
@@ -3275,19 +3728,159 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		line.querySelector("span").textContent = `indexing ${status.done}/${status.total}`;
 		line.querySelector("i").style.width = `${Math.round((100 * status.done) / Math.max(1, status.total))}%`;
 	}
-	let tickChat = null;
-	/** A tick in the rail: it chooses the sources of the paper chat. In a
-	 * search or a chat on one PDF it opens a new paper chat with them. */
-	$("rail-library-list").addEventListener("change", async (event) => {
+	/** A tick in the rail only selects: nothing else changes (the chat,
+	 * its sources and the PDF stay). The counter next to "Library" offers
+	 * what to do with the selection. */
+	// A paper row's buttons leave the row on hover and sit as a small bar just
+	// outside the rail, level with the row (style.css .acts-on), so the title
+	// keeps its full width. The bar is position: fixed; its place comes from the
+	// row. It goes 300 ms after the pointer leaves row and bar, so the pointer
+	// can cross the rail's edge and scrollbar to reach it.
+	let actsRow = null, actsTimer = 0;
+	function placeRowActs(row) {
+		const rail = row.closest(".rail");
+		if (!rail) return;
+		const r = row.getBoundingClientRect();
+		row.style.setProperty("--acts-x", `${rail.getBoundingClientRect().right - 1}px`);
+		row.style.setProperty("--acts-y", `${r.top + r.height / 2}px`);
+	}
+	// The row's full title as a quiet tip: only after the pointer rests 1.5 s
+	// on the row, and only when the title is cut off or the paper is not
+	// indexed yet (the browser's own title tooltip cannot be delayed).
+	let tipTimer = 0;
+	const rowTip = document.createElement("div");
+	rowTip.className = "rowtip";
+	rowTip.hidden = true;
+	document.body.append(rowTip);
+	function armRowTip(row) {
+		clearTimeout(tipTimer);
+		rowTip.hidden = true;
+		tipTimer = setTimeout(() => {
+			const span = row.querySelector(":scope > span");
+			if (!row.isConnected || !span || !row.dataset.tip) return;
+			if (span.scrollWidth <= span.clientWidth && !row.classList.contains("noidx")) return;
+			const rail = row.closest(".rail"), r = row.getBoundingClientRect();
+			rowTip.textContent = row.dataset.tip;
+			rowTip.style.left = `${(rail ? rail.getBoundingClientRect().right : r.right) + 6}px`;
+			rowTip.style.top = `${r.bottom + 6}px`;
+			rowTip.hidden = false;
+		}, 1500);
+	}
+	function dropRowActs() {
+		if (actsRow) { actsRow.classList.remove("acts-on"); setSelMode(actsRow, null); }
+		actsRow = null;
+		clearTimeout(tipTimer);
+		rowTip.hidden = true;
+		showComb(false);
+	}
+	/* A ticked paper while several are ticked: its bar acts on the whole
+	   selection. It starts with "n selected", and a comb at the rail's edge
+	   links the ticked rows in view (a tooth per ticked row, a line to the bar). */
+	const selComb = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+	selComb.setAttribute("class", "selcomb");
+	selComb.setAttribute("aria-hidden", "true");
+	showComb(false);
+	document.body.append(selComb);
+	// An SVG element has no `hidden` property (only HTML elements do): the attribute itself.
+	function showComb(on) { selComb.toggleAttribute("hidden", !on); }
+	const SEL_TITLES = { rowChat: "AI paper chat: ask the AI model about the selected papers", rowReport: "AI paper report: the AI model writes a report on the selected papers", note: "Open notes editor: the shared notes of the selected papers", nb: "Open notebook: a shared marimo notebook on the selected papers" };
+	/** The selection when this row is one of 2 or more ticked papers. */
+	function rowSelection(row) {
+		const pick = selScope();
+		return pick.count >= 2 && pick.bases.includes(row.dataset.base) ? pick : null;
+	}
+	function setSelMode(row, pick) {
+		row.classList.toggle("selmode", Boolean(pick));
+		const acts = row.querySelector(".acts");
+		if (!acts) return;
+		let badge = acts.querySelector(".selbadge");
+		if (pick) {
+			if (!badge) { badge = document.createElement("span"); badge.className = "selbadge"; acts.prepend(badge); }
+			badge.textContent = `${pick.count} selected`;
+		} else if (badge) badge.remove();
+		for (const button of acts.querySelectorAll("button")) {
+			const kind = Object.keys(SEL_TITLES).find((key) => key in button.dataset);
+			if (!kind) continue;
+			if (pick) { if (!button.dataset.ownTitle) button.dataset.ownTitle = button.title; button.title = SEL_TITLES[kind]; }
+			else if (button.dataset.ownTitle) { button.title = button.dataset.ownTitle; delete button.dataset.ownTitle; }
+		}
+	}
+	/** Selection mode for the hovered row: badge, comb, the bar right of the comb. */
+	function syncSelBar(row) {
+		const pick = rowSelection(row);
+		setSelMode(row, pick);
+		if (!pick) { showComb(false); return; }
+		const rail = row.closest(".rail");
+		if (!rail) return;
+		const box = rail.getBoundingClientRect();
+		const mid = (el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; };
+		const ys = [...$("rail-library-list").querySelectorAll("a.item.paper")]
+			.filter((el) => el.offsetParent && pick.bases.includes(el.dataset.base))
+			.map(mid).filter((y) => y >= box.top && y <= box.bottom);
+		const at = mid(row);
+		if (!ys.includes(at)) ys.push(at);
+		const top = Math.min(...ys), bottom = Math.max(...ys);
+		// Dots on the rail's border line, the comb just outside it (clear of the scrollbar).
+		const x0 = 4, x1 = 10, x2 = 16;
+		selComb.style.left = `${box.right - 1 - x0}px`;
+		selComb.setAttribute("width", "24");
+		selComb.setAttribute("height", String(Math.ceil(window.innerHeight)));
+		const teeth = ys.map((y) => `M${x0} ${y}H${x1}`).join("");
+		selComb.innerHTML = `<path d="M${x1} ${top}V${bottom}${teeth}M${x1} ${at}H${x2}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>${ys.map((y) => `<circle cx="${x0}" cy="${y}" r="2" fill="currentColor"/>`).join("")}`;
+		showComb(true);
+		row.style.setProperty("--acts-x", `${box.right - 1 - x0 + x2}px`);
+	}
+	$("rail-library-list").addEventListener("mouseover", (event) => {
+		const row = event.target.closest("a.item.paper");
+		if (!row) return;
+		clearTimeout(actsTimer);
+		if (event.target.closest(".acts")) { clearTimeout(tipTimer); rowTip.hidden = true; } else if (!row.contains(event.relatedTarget) || event.relatedTarget?.closest(".acts")) armRowTip(row);
+		if (row === actsRow && row.isConnected) return;
+		dropRowActs();
+		placeRowActs(row);
+		row.classList.add("acts-on");
+		actsRow = row;
+		syncSelBar(row);
+		if (!event.target.closest(".acts")) armRowTip(row);
+	});
+	$("rail-library-list").addEventListener("mouseout", (event) => {
+		const row = event.target.closest("a.item.paper");
+		if (!row || row.contains(event.relatedTarget)) return;
+		clearTimeout(actsTimer);
+		clearTimeout(tipTimer);
+		rowTip.hidden = true;
+		leaveRowActs(event);
+	});
+	/** The pointer left the hovered row (not into its bar): the bar goes at
+	 * once, unless the pointer heads right, level with the row, towards the
+	 * bar -- then it has 300 ms to get there. */
+	function leaveRowActs(event) {
+		if (!actsRow) return;
+		const r = actsRow.getBoundingClientRect();
+		const towardsBar = actsRow.isConnected && event.clientX >= r.right - 4 && event.clientY >= r.top - 6 && event.clientY <= r.bottom + 6;
+		if (towardsBar) actsTimer = setTimeout(dropRowActs, 300);
+		else dropRowActs();
+	}
+	// Scrolling the rail: the bar and the comb go (they would drift off their rows).
+	document.querySelector(".rail")?.addEventListener("scroll", () => { if (actsRow) dropRowActs(); }, { passive: true });
+	// The pointer anywhere but on a paper row or its bar: the bar and the comb
+	// go. Catches what mouseout misses (a row rebuilt or removed under the pointer).
+	document.addEventListener("mouseover", (event) => {
+		if (!actsRow || event.target.closest("#rail-library-list a.item.paper")) return;
+		clearTimeout(actsTimer);
+		leaveRowActs(event);
+	});
+	/** Ticks changed under the hovered row: its bar and comb follow. */
+	function resyncRowActs() {
+		if (!actsRow) return;
+		if (!actsRow.isConnected) { dropRowActs(); return; }
+		placeRowActs(actsRow);
+		syncSelBar(actsRow);
+	}
+	$("rail-library-list").addEventListener("change", (event) => {
 		const input = event.target.closest("input.tick");
 		if (!input) return;
-		const c = state.chat;
-		// The whole library is every top folder ticked: unticking one keeps the rest.
-		if (c.whole) {
-			c.whole = false;
-			c.folders = new Set(folderNodes().filter((entry) => entry.depth === 0).map((entry) => entry.node.path));
-			c.papers.clear();
-		}
+		const c = state.sel;
 		if (input.dataset.tickFolder) {
 			const path = input.dataset.tickFolder;
 			if (input.checked) {
@@ -3297,16 +3890,162 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 			} else c.folders.delete(path);
 		} else if (input.checked) c.papers.add(input.dataset.tickPaper);
 		else c.papers.delete(input.dataset.tickPaper);
-		// Several quick ticks open ONE new chat: later ticks wait for it.
-		if (!state.chatMenu) {
-			if (!tickChat) {
-				state.keepChat = true;
-				tickChat = startNew("synthesis").finally(() => { tickChat = null; });
-			}
-			await tickChat;
-		}
-		chatTicksChanged();
+		syncLibraryTicks();
 	});
+	/* ---------------- the selection's menu ---------------- */
+	/** A filled four-point spark at (x, y): marks the actions a language model does. */
+	const spark = (x, y, r = 3.4) => `<path fill="currentColor" stroke="none" d="M${x} ${y - r}Q${x} ${y} ${x + r} ${y}Q${x} ${y} ${x} ${y + r}Q${x} ${y} ${x - r} ${y}Q${x} ${y} ${x} ${y - r}z"/>`;
+	const SEL_ICON = {
+		// The chat tab's bubble, moved down-left, with the spark.
+		chat: `<path transform="translate(-1.5 1.5)" d="M20 12a7.5 7.5 0 0 1-11 6.6L4 20l1.4-4.5A7.5 7.5 0 1 1 20 12z"/>${spark(19.6, 4.2)}`,
+		report: `<path d="M4 2.8h8l3.5 3.5v14.9H4z"/><path d="M12 2.8v3.5h3.5M6.5 11.5h6.5M6.5 15h6.5M6.5 18.5h4"/>${spark(19.6, 4.2)}`,
+	};
+	const selSvg = (key) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${SEL_ICON[key]}</svg>`;
+	const CHEVRON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>';
+	const selScope = () => scopeOf(state.sel);
+	/** The counter next to "Library" and its clear button: shown from one selected PDF on. */
+	function syncSelCount() {
+		const button = $("sel-count");
+		if (!button) return;
+		const n = selScope().count;
+		button.hidden = !n;
+		$("sel-clear").hidden = !n;
+		button.innerHTML = `${n}${CHEVRON}`;
+		button.title = `${n} selected`;
+		button.setAttribute("aria-label", `${n} selected: what to do with them`);
+		if (!n) closeSelMenu();
+	}
+	function closeSelMenu() {
+		const menu = document.getElementById("selmenu");
+		if (menu) menu.remove();
+		$("sel-count").setAttribute("aria-expanded", "false");
+	}
+	/** Same papers, any order. */
+	const sameSet = (a, b) => a.length === b.length && a.every((item) => b.includes(item));
+	function selMenuHtml() {
+		const pick = selScope();
+		const item = (act, icon, label, title) => `<button type="button" role="menuitem" data-sel="${act}" title="${esc(title)}">${icon}<span>${esc(label)}</span></button>`;
+		const these = pick.count === 1 ? "this paper" : `these ${pick.count} papers`;
+		return [
+			`<div class="mh">${esc(`${pick.count} selected`)}</div>`,
+			item("chat", selSvg("chat"), "AI paper chat", `Ask the AI model about ${these}; answers cite the PDF pages`),
+			item("report", selSvg("report"), "AI paper report", `The AI model writes a report on ${these}`),
+			"<hr>",
+			item("notes", ICON_NOTE_DOC, "Open notes editor", `Your notes on ${these}`),
+			item("notebook", ICON_NB, "Open notebook", `A marimo notebook on ${these}`),
+		].join("");
+	}
+	function openSelMenu() {
+		closeSelMenu();
+		const button = $("sel-count");
+		const menu = document.createElement("div");
+		menu.id = "selmenu";
+		menu.className = "selmenu";
+		menu.setAttribute("role", "menu");
+		menu.innerHTML = selMenuHtml();
+		document.body.appendChild(menu);
+		const at = button.getBoundingClientRect();
+		menu.style.top = `${Math.round(at.bottom + 4)}px`;
+		menu.style.left = `${Math.round(Math.min(at.left, window.innerWidth - menu.offsetWidth - 8))}px`;
+		button.setAttribute("aria-expanded", "true");
+		const first = menu.querySelector("button");
+		if (first) first.focus();
+	}
+	$("sel-count").addEventListener("click", (event) => {
+		// Inside <summary>: the click must not fold the library.
+		event.preventDefault();
+		event.stopPropagation();
+		if (document.getElementById("selmenu")) closeSelMenu(); else openSelMenu();
+	});
+	$("sel-clear").addEventListener("click", (event) => {
+		event.preventDefault();
+		event.stopPropagation();
+		state.sel = freshChat();
+		syncLibraryTicks();
+	});
+	document.addEventListener("pointerdown", (event) => {
+		if (document.getElementById("selmenu") && !event.target.closest("#selmenu, #sel-count")) closeSelMenu();
+	});
+	document.addEventListener("keydown", (event) => {
+		if (event.key === "Escape" && document.getElementById("selmenu")) { event.stopPropagation(); closeSelMenu(); $("sel-count").focus(); }
+	}, true);
+	document.addEventListener("click", (event) => {
+		const button = event.target.closest("#selmenu [data-sel]");
+		if (!button) return;
+		const act = button.dataset.sel;
+		closeSelMenu();
+		if (act === "chat") selChat(false);
+		else if (act === "report") selChat(true);
+		else if (act === "notes" || act === "notebook") selOpen(act);
+	});
+	/** The selection as chat sources (a copy: later ticks do not change them). */
+	const selAsChat = () => ({ ...freshChat(), folders: new Set(state.sel.folders), papers: new Set(state.sel.papers) });
+	/** "AI paper chat" / "AI paper report": a new library chat over the selection.
+	 * The PDF on the right stays when it is one of the selected papers. */
+	async function selChat(report, only = "") {
+		const pick = only ? { count: 1, bases: [only] } : selScope();
+		if (!pick.count) return;
+		const shown = only || panelPaperBase();
+		state.keepChat = true;
+		state.chat = only ? { ...freshChat(), papers: new Set([only]) } : selAsChat();
+		await startNew("synthesis", { keepPanel: Boolean(shown && pick.bases.includes(shown)) });
+		chatTicksChanged();
+		syncScopeTabs();
+		if (!report) { $("input").focus(); return; }
+		const parts = await reportPartsBox({ write: true });
+		if (!parts) return;
+		state.chat.reportPick = parts;
+		$("composer").requestSubmit();
+	}
+	/* ---------------- shared folders (notes and notebooks over several papers) ----------------
+	 * Server side these are "collections" under <store>/collections/<id>/; the
+	 * page never shows the word. One folder per set of papers, found again by
+	 * exactly that set, made without asking. */
+	state.colls = [];
+	const isCollKey = (key) => typeof key === "string" && /^@[a-z0-9]/.test(key);
+	const collByKey = (key) => state.colls.find((coll) => coll.key === key) || null;
+	const collPapers = (key) => (collByKey(key) || { papers: [] }).papers;
+	/** The shared folder of exactly these papers, if any. */
+	const collectionOf = (bases) => state.colls.find((coll) => sameSet(coll.papers, bases)) || null;
+	async function loadCollections() {
+		try { state.colls = (await get(BASE + "/api/collections")).collections; } catch { /* keep the old list */ }
+	}
+	/** First author's surname and year of a paper; without a record both
+	 * come from the file name ("2023_Vos_et_al_..." -> Vos, 2023). */
+	function surnameYear(base) {
+		const paper = chatLib().papers.find((entry) => entry.base === base);
+		const first = paper && paper.authors && paper.authors[0] ? paper.authors[0] : "";
+		const surname = first ? (first.includes(",") ? first.split(",")[0] : first.split(/\s+/).pop())
+			: base.split(/[_\s.-]+/).find((word) => /^\p{Lu}\p{Ll}{2,}/u.test(word)) || base.slice(0, 24);
+		const year = paper && paper.year ? String(paper.year) : (base.match(/(?:^|\D)((?:19|20)\d\d)(?:\D|$)/) || [])[1] || "";
+		return { paper, surname, year };
+	}
+	/** Title of a shared folder's notes: the papers' short labels ("Vos et al. 2023 · Calvillo et al. 2024"). */
+	function sharedName(bases) {
+		return bases.map((base) => {
+			const { paper, surname, year } = surnameYear(base);
+			return paper && (paper.authors || []).length ? paperShort(base) : [surname, year].filter(Boolean).join(" ");
+		}).join(" · ");
+	}
+	/** Folder name: first author's surname + year per paper ("vos2023-calvillo2024"). */
+	const sharedStem = (bases) => bases.slice(0, 4).map((base) => { const { surname, year } = surnameYear(base); return `${surname}${year}`; }).join("-") + (bases.length > 4 ? `-${bases.length - 4}more` : "");
+	/** "Open notes editor" / "Open notebook": one paper opens its own; several
+	 * open their shared folder, made first when there is none. */
+	async function selOpen(mode, bases = null) {
+		const pick = bases ? { count: bases.length, bases } : selScope();
+		if (!pick.count) return;
+		let key = pick.bases[0];
+		if (pick.count > 1) {
+			await loadCollections();
+			let coll = collectionOf(pick.bases);
+			if (!coll) {
+				try { coll = (await post(BASE + "/api/collections", { name: sharedName(pick.bases), stem: sharedStem(pick.bases), papers: pick.bases })).collection; } catch (error) { toast(error.message); return; }
+				await loadCollections();
+			}
+			key = coll.key;
+		}
+		if (mode === "notebook") await openNotebook(key); else await openNotes(key);
+	}
 	$("rail-library-list").addEventListener("click", async (event) => {
 		const unlink = event.target.closest("button[data-unlink]");
 		if (unlink) {
@@ -3344,9 +4083,25 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 	/** History lists show the newest HISTORY_SHORT entries until "Show all". */
 	const HISTORY_SHORT = 10;
 	const historyAll = new Set();
+	/** Per library paper: whether chats and a report exist (the marks on
+	 * its row's chat and report buttons). */
+	function markPaperHistory(entries) {
+		const map = new Map();
+		for (const entry of entries) {
+			if (!entry.paper) continue;
+			const seen = map.get(entry.paper) || { chats: 0, report: false };
+			if (entry.asks || entry.current) seen.chats++;
+			if (entry.report) seen.report = true;
+			map.set(entry.paper, seen);
+		}
+		state.paperHist = map;
+		for (const button of $("rail-library-list").querySelectorAll("[data-row-chat]")) button.classList.toggle("has", Boolean((map.get(button.dataset.rowChat) || {}).chats));
+		for (const button of $("rail-library-list").querySelectorAll("[data-row-report]")) button.classList.toggle("has", Boolean((map.get(button.dataset.rowReport) || {}).report));
+	}
 	async function loadHistory() {
 		try {
 			const data = await get(BASE + "/api/history");
+			markPaperHistory(data.history || []);
 			const when = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? "" : d.toLocaleString(undefined, { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }); };
 			const trash = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>';
 			// Under SEARCH & SELECT the "Search:" prefix says nothing; the
@@ -3393,6 +4148,18 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		updateIndex();
 	});
 	document.querySelector(".rail").addEventListener("click", async (event) => {
+		// The bar of a ticked row while several are ticked: the selection's actions.
+		const selAct = event.target.closest("a.item.paper.selmode .acts button");
+		if (selAct) {
+			event.preventDefault();
+			event.stopPropagation();
+			dropRowActs();
+			if ("rowChat" in selAct.dataset) selChat(false);
+			else if ("rowReport" in selAct.dataset) selChat(true);
+			else if ("note" in selAct.dataset) selOpen("notes");
+			else if ("nb" in selAct.dataset) selOpen("notebook");
+			return;
+		}
 		const more = event.target.closest("[data-hist-more]");
 		if (more) {
 			const n = Number(more.dataset.histMore);
@@ -3450,10 +4217,32 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		}
 		const info = event.target.closest("[data-info]");
 		if (info) { event.preventDefault(); event.stopPropagation(); showPaperInfo(info.dataset.info); return; }
+		// A paper row's "AI paper chat": its PDF and its newest chat (as the
+		// title); "AI paper report": a new chat over this paper that writes one.
+		const rowAct = event.target.closest("[data-row-chat], [data-row-report]");
+		if (rowAct) {
+			event.preventDefault();
+			event.stopPropagation();
+			const row = rowAct.closest("a.item.paper");
+			const base = rowAct.dataset.rowChat || rowAct.dataset.rowReport;
+			state.panelClosedByUser = false;
+			if (row && row.dataset.url) showPdf(row.dataset.url);
+			if (rowAct.dataset.rowChat) await closeNotes();
+			if (rowAct.dataset.rowChat) openPaperChat(base);
+			else selChat(true, base);
+			return;
+		}
 		// The pen, or a paper title while the notepad is open: that paper's
 		// notes beside its PDF.
+		const nbButton = event.target.closest("[data-nb]");
+		if (nbButton) {
+			event.preventDefault();
+			event.stopPropagation();
+			openNotebook(nbButton.dataset.nb);
+			return;
+		}
 		const pen = event.target.closest("[data-note]");
-		const titleInNotes = !pen && notesOpen() && event.target.closest("a.item.paper[data-base] > span");
+		const titleInNotes = !pen && notesOpen() && event.target.closest("a.item.paper[data-base] > span:not(.acts)");
 		if (pen || titleInNotes) {
 			event.preventDefault();
 			event.stopPropagation();
@@ -3464,7 +4253,7 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		if (!item || event.target.closest(".tickhit")) return;
 		// A paper row opens from its title or its "+" only: a click beside
 		// the small box must not open a chat (that would drop the ticks).
-		if (item.classList.contains("paper") && !event.target.closest("span, [data-newchat]")) { event.preventDefault(); return; }
+		if (item.classList.contains("paper") && !event.target.closest("a.item.paper > span:not(.acts), [data-newchat]")) { event.preventDefault(); return; }
 		event.preventDefault();
 		state.panelClosedByUser = false;
 		// The "+" (a new chat) loads the PDF anew, without the marks of the last chat.
@@ -3494,11 +4283,12 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 	// A stage block opens on click (its +, History and HTML reports); the
 	// block of the active stage opens by itself when the stage changes.
 	// "+": the current conversation stays in History, a new one starts at that stage.
-	const startNew = async (start) => {
+	const startNew = async (start, { keepPanel = false } = {}) => {
 		entryDismissed = ""; // a new conversation types its examples again
 		// A running job keeps going in its own conversation (History marks it).
-		// A new conversation starts without the PDF or report of the last one.
-		try { state.dialog = await post(BASE + "/api/dialog/new", { start }); await closeNotes(); closePanel(); render(); loadHistory(); } catch (error) { toast(error.message); }
+		// A new conversation starts without the PDF or report of the last one
+		// (keepPanel: the PDF shown is one of the new chat's papers).
+		try { state.dialog = await post(BASE + "/api/dialog/new", { start }); await closeNotes(); if (!keepPanel) closePanel(); render(); loadHistory(); } catch (error) { toast(error.message); }
 	};
 	/* The rail's width: drag its right edge (10-30 rem); kept per browser. */
 	(() => {
@@ -3730,16 +4520,26 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		state.settingsData = data;
 		if (inPi) $("set-browser-model").innerHTML = `<option value="">Follow pi (/model)</option>${data.browserModel ? `<option value="${esc(data.browserModel)}" selected>${esc(data.browserModel)}</option>` : ""}`;
 		loadModelLists(data, inPi);
+		fillNotebookModels(data, inPi);
+		const nbTools = data.notebookTools || {};
+		$("row-nb-sandbox").hidden = nbTools.platform !== "linux";
+		$("set-nb-sandbox").checked = data.notebookSandbox !== false;
+		$("set-nb-sandbox").disabled = !nbTools.sandbox;
+		$("row-nb-sandbox").title = nbTools.sandbox ? "" : "bubblewrap is not installed or not allowed on this system";
 		$("set-chat-model").value = llm.chatModel || "";
 		$("set-chat-model").placeholder = "same as Generation";
 		$("set-chat-url").value = llm.chatBaseUrl || "";
 		$("set-chat-url").placeholder = data.resolved.generateBaseUrl || data.resolved.baseUrl;
+		if (models.notebook) {
+			const nbm = models.notebook;
+			setDot("dot-notebook", nbm.model ? (nbm.reachable === false ? false : true) : false, nbm.model ? `${nbm.model}${nbm.local ? (nbm.reachable === false ? ": the local server does not answer" : ", local") : ", online service"}${nbm.own ? "" : " (same as the Main LLM)"}` : (nbm.error || "no model"));
+		}
 		if (models.llm) setDot("dot-llm", models.llm.model ? models.llm.reachable : false, models.llm.model ? `${models.llm.model} ${models.llm.via}` : "no model");
 		$("set-generate-model").value = llm.generateModel || "";
 		$("set-generate-model").placeholder = inPi ? "same as LLM" : data.resolved.generateModel;
 		$("set-generate-url").value = llm.generateBaseUrl || "";
 		$("set-generate-url").placeholder = data.resolved.generateBaseUrl || data.resolved.baseUrl;
-		if (models.generation) setDot("dot-generation", models.generation.reachable, models.generation.model ? `${models.generation.model}: ${reach(models.generation, models.generation.base)}` : "the LLM writes the synthesis");
+		if (models.generation) setDot("dot-generation", models.generation.reachable, models.generation.model ? `${models.generation.model}: ${reach(models.generation, models.generation.base)}` : "the Main LLM writes the synthesis");
 		$("set-embed-model").value = llm.embedModel || "";
 		$("set-embed-model").placeholder = data.resolved.embedModel;
 		$("set-embed-url").value = llm.embedBaseUrl || "";
@@ -3856,6 +4656,31 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		select.hidden = false;
 		input.hidden = true;
 		$(spec.back).hidden = true;
+	}
+	/** The notebook's model: pi's models inside pi, else the models on the LLM's server. */
+	async function fillNotebookModels(data, inPi) {
+		const select = $("set-notebook-model");
+		const current = data.notebookModel || "";
+		let body = "";
+		let known = [];
+		try {
+			if (inPi) {
+				const choices = (await get(BASE + "/api/models?pi=1")).pi || [];
+				known = choices.map((choice) => choice.id);
+				const option = (choice) => `<option value="${esc(choice.id)}">${esc(choice.label)}${choice.label === choice.id ? "" : ` (${esc(choice.id)})`}</option>`;
+				const group = (label, list) => (list.length ? `<optgroup label="${label}">${list.map(option).join("")}</optgroup>` : "");
+				body = group("Local", choices.filter((choice) => choice.local)) + group("Remote (data leaves this machine)", choices.filter((choice) => !choice.local));
+			} else {
+				const r = data.resolved || {};
+				const base = r.chatBaseUrl || r.generateBaseUrl || r.baseUrl || "";
+				const api = r.chatApi || r.generateApi || r.api || "ollama";
+				known = (await get(`${BASE}/api/models?base=${encodeURIComponent(base)}&api=${encodeURIComponent(api)}`)).models || [];
+				body = known.map((name) => `<option value="${esc(name)}">${esc(name)}</option>`).join("");
+			}
+		} catch { /* the list stays short; the saved choice still shows */ }
+		const missing = current && !known.includes(current) ? `<option value="${esc(current)}">${esc(current)} (not found here)</option>` : "";
+		select.innerHTML = `<option value="">Same as the Main LLM</option>${body}${missing}`;
+		select.value = current;
 	}
 	async function loadModelLists(data, inPi) {
 		const jobs = PICKS.filter((spec) => !(inPi && spec.pick === "pick-chat")).map((spec) => loadPick(spec, data, inPi));
@@ -3980,6 +4805,8 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 				thinking: $("set-thinking").value,
 				generateThinking: $("set-generate-thinking").value,
 				...($("set-browser-model").hidden ? {} : { browserModel: $("set-browser-model").value }),
+				notebookModel: $("set-notebook-model").value,
+				notebookSandbox: $("set-nb-sandbox").checked,
 				llm: {
 					api: $("set-api").value, baseUrl: $("set-base-url").value,
 					...($("llm-fields").hidden ? {} : { chatModel: $("set-chat-model").value, chatBaseUrl: $("set-chat-url").value }),
@@ -3989,6 +4816,7 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 			});
 			await loadState();
 			await loadSettings();
+			if (nbOpen()) syncNbLlm();
 			$("progress-settings").innerHTML = `<span class="ok">saved to ${esc($("set-title").title.replace(/^Configuration file: /, ""))}</span>\n`;
 		} catch (error) {
 			$("set-error").textContent = error.message;
@@ -4057,8 +4885,8 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 	};
 	/** The demo's paper chat: the recorded questions as buttons under the
 	 * box (asked ones drop out); the tooltip names the recording. */
-	/** The example paper in the rail: library open, the paper ticked as the
-	 * chat's source, its row lit up for a moment. */
+	/** The example paper in the rail: library open, the paper ticked and
+	 * made the chat's source, its row lit up for a moment. */
 	async function showDemoPaper() {
 		const base = state.info.replay.paper.base;
 		$("block-2").open = true;
@@ -4067,8 +4895,18 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		const row = $("rail-library-list").querySelector(`a.item.paper[data-base="${CSS.escape(base)}"]`);
 		if (!row) return;
 		for (let folder = row.closest("details.lfolder"); folder; folder = folder.parentElement.closest("details.lfolder")) folder.open = true;
-		const tick = row.querySelector("input[data-tick-paper]");
-		if (tick && !tick.checked) tick.click();
+		// The paper is ticked (selected) and becomes the chat's source.
+		state.sel.papers.add(base);
+		syncLibraryTicks();
+		if (state.chatMenu) {
+			state.chat = { ...freshChat(), papers: new Set([base]) };
+			chatTicksChanged();
+		} else {
+			state.keepChat = true;
+			state.chat = { ...freshChat(), papers: new Set([base]) };
+			await startNew("synthesis");
+			chatTicksChanged();
+		}
 		const lit = $("rail-library-list").querySelector(`a.item.paper[data-base="${CSS.escape(base)}"]`);
 		if (lit) { lit.classList.remove("flash"); void lit.offsetWidth; lit.classList.add("flash"); }
 		state.flash = { bases: new Set([base]), until: Date.now() + 3000 };
@@ -4174,6 +5012,7 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 	(async () => {
 		await loadState();
 		loadHistory();
+		loadCollections();
 		// A page load (or reload) always begins on the start screen: the
 		// conversation so far stays in History. While a job or a model call
 		// is running the server refuses (409) and the live conversation shows.

@@ -37,7 +37,7 @@
       <div class="block-body">
         <button id="btn-new-chat" type="button" class="rail-icon new" title="Start a new chat or report over your PDFs (the current conversation stays in History)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg><span>New paper chat</span></button>
         <details id="rail-library" class="sub">
-          <summary>Library</summary>
+          <summary>Library<button type="button" id="sel-count" class="selcount" hidden aria-haspopup="menu" aria-expanded="false"></button><button type="button" id="sel-clear" class="selclear" hidden title="Clear selection" aria-label="Clear selection"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></summary>
           <div id="rail-indexing" class="indexing" hidden><span></span><b><i></i></b></div>
           <div id="rail-library-list" class="rail-list"></div>
           <button id="btn-add-folder" type="button" class="rail-icon new" title="Add a folder with PDFs: it is read with all its subfolders, nothing is written into it"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg><span>Add folder</span></button>
@@ -78,8 +78,13 @@
          where the real start screen puts it; the mark pulses after a short
          wait. The first render replaces it. Keep in step with heroHtml. -->
     <div class="viewbar chatview" id="viewbar-chat" hidden>
-      <span class="viewtabs" role="tablist"><button type="button" role="tab" data-view="chat" class="on" aria-selected="true" title="Chat about this paper" aria-label="Chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a7.5 7.5 0 0 1-11 6.6L4 20l1.4-4.5A7.5 7.5 0 1 1 20 12z"/></svg></button><button type="button" role="tab" data-view="notes" title="Your notes on this paper" aria-label="Notes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21H11"/><path d="M13 3l5 5v2"/><path d="M8.5 9h4M8.5 12.5h4"/><path d="M14 21h2.5l5-5-2.5-2.5-5 5z"/></svg></button></span>
+      <span class="viewtabs" role="tablist"><button type="button" role="tab" data-view="chat" class="on" aria-selected="true" title="Chat about this paper" aria-label="Chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a7.5 7.5 0 0 1-11 6.6L4 20l1.4-4.5A7.5 7.5 0 1 1 20 12z"/></svg></button><button type="button" role="tab" data-view="notes" title="Your notes on this paper" aria-label="Notes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21H11"/><path d="M13 3l5 5v2"/><path d="M8.5 9h4M8.5 12.5h4"/><path d="M14 21h2.5l5-5-2.5-2.5-5 5z"/></svg></button><button type="button" role="tab" data-view="notebook" title="Notebook for this paper (marimo)" aria-label="Notebook"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8z"/><path d="M14 3v5h5"/><path d="M10 12.5l-2 2 2 2M14 12.5l2 2-2 2"/></svg></button></span><button type="button" class="icon termbtn" data-terminal title="Open a terminal in this paper's notebook folder" aria-label="Terminal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M7 9.5l3 2.5-3 2.5M12.5 15h4.5"/></svg></button>
       <b class="viewlabel" id="viewbar-label" title="Show the PDF"></b>
+      <button type="button" class="icon" id="btn-paper-newchat" title="New blank chat about this paper" aria-label="New chat about this paper"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a7.5 7.5 0 0 1-11 6.6L4 20l1.4-4.5A7.5 7.5 0 1 1 20 12z"/><path d="M12.5 9v6M9.5 12h6"/></svg></button>
+      <span class="notes-export">
+        <button type="button" class="icon" id="btn-paper-history" title="Earlier chats about this paper" aria-label="Earlier chats about this paper" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6"/><path d="M3.5 4v4h4"/><path d="M12 8v4.5l3 2"/></svg></button>
+        <div class="exportmenu histmenu" id="paper-history-menu" role="menu" hidden></div>
+      </span>
     </div>
     <div class="thread" id="thread"><div class="hero boot" aria-hidden="true">
 <div class="hero-mark"><svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="currentColor"/><text x="15.72" y="22" text-anchor="middle" font-family="Georgia,serif" font-weight="700" font-style="italic" font-size="22" fill="#fff">&pi;</text></svg></div>
@@ -107,7 +112,7 @@
   <section class="notes" id="notes" hidden>
     <div class="viewbar">
       <button type="button" class="rail-toggle notes-rail" id="btn-rail-notes" aria-label="Menu" title="Menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
-      <span class="viewtabs" role="tablist"><button type="button" role="tab" data-view="chat" title="Chat about this paper" aria-label="Chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a7.5 7.5 0 0 1-11 6.6L4 20l1.4-4.5A7.5 7.5 0 1 1 20 12z"/></svg></button><button type="button" role="tab" data-view="notes" class="on" aria-selected="true" title="Your notes on this paper" aria-label="Notes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21H11"/><path d="M13 3l5 5v2"/><path d="M8.5 9h4M8.5 12.5h4"/><path d="M14 21h2.5l5-5-2.5-2.5-5 5z"/></svg></button></span>
+      <span class="viewtabs" role="tablist"><button type="button" role="tab" data-view="chat" title="Chat about this paper" aria-label="Chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a7.5 7.5 0 0 1-11 6.6L4 20l1.4-4.5A7.5 7.5 0 1 1 20 12z"/></svg></button><button type="button" role="tab" data-view="notes" class="on" aria-selected="true" title="Your notes on this paper" aria-label="Notes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21H11"/><path d="M13 3l5 5v2"/><path d="M8.5 9h4M8.5 12.5h4"/><path d="M14 21h2.5l5-5-2.5-2.5-5 5z"/></svg></button><button type="button" role="tab" data-view="notebook" title="Notebook for this paper (marimo)" aria-label="Notebook"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8z"/><path d="M14 3v5h5"/><path d="M10 12.5l-2 2 2 2M14 12.5l2 2-2 2"/></svg></button></span><button type="button" class="icon termbtn" data-terminal title="Open a terminal in this paper's notebook folder" aria-label="Terminal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M7 9.5l3 2.5-3 2.5M12.5 15h4.5"/></svg></button>
       <b class="viewlabel" id="notes-title" title="Show the PDF"></b>
       <div class="notes-bg" id="notes-bg"></div>
       <span class="notes-export">
@@ -123,6 +128,24 @@
     </div>
     <div class="notes-bar"><div class="notes-tools" id="notes-tools"></div><div class="notes-tabletools" id="notes-tabletools" hidden></div></div>
     <div class="notes-scroll"><div class="notepaper" id="notes-paper" data-bg="blank" spellcheck="true" aria-label="Notes"></div></div>
+  </section>
+  <section class="nbpane" id="nbpane" hidden>
+    <div class="viewbar">
+      <button type="button" class="rail-toggle notes-rail" id="btn-rail-nb" aria-label="Menu" title="Menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+      <span class="viewtabs" role="tablist"><button type="button" role="tab" data-view="chat" title="Chat about this paper" aria-label="Chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a7.5 7.5 0 0 1-11 6.6L4 20l1.4-4.5A7.5 7.5 0 1 1 20 12z"/></svg></button><button type="button" role="tab" data-view="notes" title="Your notes on this paper" aria-label="Notes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21H11"/><path d="M13 3l5 5v2"/><path d="M8.5 9h4M8.5 12.5h4"/><path d="M14 21h2.5l5-5-2.5-2.5-5 5z"/></svg></button><button type="button" role="tab" data-view="notebook" class="on" aria-selected="true" title="Notebook for this paper (marimo)" aria-label="Notebook"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8z"/><path d="M14 3v5h5"/><path d="M10 12.5l-2 2 2 2M14 12.5l2 2-2 2"/></svg></button></span><button type="button" class="icon termbtn" data-terminal title="Open a terminal in this paper's notebook folder" aria-label="Terminal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M7 9.5l3 2.5-3 2.5M12.5 15h4.5"/></svg></button>
+      <b class="viewlabel" id="nb-title" title="Show the PDF"></b>
+      <select id="nb-file" class="nbfile" aria-label="Notebook" title="Notebooks of this paper"></select>
+      <button type="button" class="icon" id="btn-nb-new" title="New notebook for this paper" aria-label="New notebook"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+      <button type="button" class="icon" id="btn-nb-sections" title="Method sections for the LLM" aria-label="Method sections for the LLM"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6h14M5 10h9M5 14h14M5 18h7"/><path d="M17 16.5l1.5 1.5 3-3.5"/></svg></button>
+      <button type="button" class="icon" id="btn-nb-head" title="Insert the paper's details: title, authors, year, journal, DOI, citations" aria-label="Insert paper details"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6.5" width="15.5" height="13" rx="2"/><circle cx="6.8" cy="12.1" r="1.8"/><path d="M4.1 16.9c.5-1.4 1.5-2.1 2.7-2.1s2.2.7 2.7 2.1M11.6 10.7h3.6M11.6 13.5h3.6M11.6 16.3h2.4M20.5 1.5v5M18 4h5"/></svg></button>
+      <button type="button" class="icon" id="btn-nb-folder" title="Show the notebook folder" aria-label="Show folder"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg></button>
+      <span class="nbsafe" id="nb-safe" hidden></span>
+      <button type="button" class="nbllm" id="btn-nb-llm" aria-label="LLM in the notebook"><span class="dot idle" id="dot-nb-llm"></span>LLM</button>
+    </div>
+    <div class="nbbody">
+      <div class="nbstatus" id="nb-status" hidden></div>
+      <iframe class="nbframe" id="nb-frame" title="Notebook" hidden></iframe>
+    </div>
   </section>
 
   <button id="btn-show-panel" type="button" class="panel-handle" title="Show the PDF again" aria-label="Show the PDF again" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V7z"/><path d="M14 3v4h4"/><path d="M12 11l-2.5 2.5L12 16"/></svg></button>
@@ -153,9 +176,9 @@
 
   <h4>Models</h4>
   <div class="mrow" id="row-llm">
-    <div class="mname" title="Keyword blocks, help, chat answers and summaries"><span class="dot idle" id="dot-llm"></span>LLM</div>
+    <div class="mname" title="Keyword blocks and synonyms, help, paper chat answers, summaries, example questions, notes corrector"><span class="mtitle"><span class="dot idle" id="dot-llm"></span>Main LLM</span><span class="muse">Search keywords</span><span class="muse">Paper chat, summaries</span><span class="muse">Notes corrector</span></div>
     <div class="mbody">
-      <select id="set-browser-model" aria-label="LLM" title="The browser's own model among pi's models; your terminal keeps the model selected there" hidden></select>
+      <select id="set-browser-model" aria-label="Main LLM" title="The browser's own model among pi's models; your terminal keeps the model selected there" hidden></select>
       <div class="mfields" id="llm-fields">
         <span class="pick"><select id="pick-chat" aria-label="LLM model" hidden></select><span class="other"><input id="set-chat-model" type="text" aria-label="LLM model" title="LLM model; empty = the generation model"><button type="button" class="back" id="back-chat" title="Back to the list" aria-label="Back to the list" hidden>&#8617;</button></span></span>
         <input id="set-chat-url" type="text" aria-label="LLM address" title="Address of the server holding this model; empty = the generation address">
@@ -164,7 +187,7 @@
     </div>
   </div>
   <div class="mrow" id="row-generation">
-    <div class="mname" title="Writes the cross-paper synthesis and review of a report"><span class="dot idle" id="dot-generation"></span>Generation <small>(synthesis)</small></div>
+    <div class="mname" title="Writes the cross-paper synthesis and review of a report"><span class="mtitle"><span class="dot idle" id="dot-generation"></span>Generation</span><span class="muse">Synthesis reports</span></div>
     <div class="mbody">
       <div class="mfields">
         <span class="pick"><select id="pick-generate" aria-label="Generation model" hidden></select><span class="other"><input id="set-generate-model" type="text" aria-label="Generation model" title="Generation model"><button type="button" class="back" id="back-generate" title="Back to the list" aria-label="Back to the list" hidden>&#8617;</button></span></span>
@@ -174,13 +197,19 @@
     </div>
   </div>
   <div class="mrow" id="row-embedding">
-    <div class="mname" title="Turns PDF passages and questions into vectors to find the passages (RAG); always local"><span class="dot idle" id="dot-embedding"></span>Embedding <small>(RAG)</small></div>
+    <div class="mname" title="Turns PDF passages and questions into vectors to find the passages (RAG); always local"><span class="mtitle"><span class="dot idle" id="dot-embedding"></span>Embedding</span><span class="muse">Finds passages in your PDFs</span></div>
     <div class="mbody">
       <div class="mfields">
         <span class="pick"><select id="pick-embed" aria-label="Embedding model" hidden></select><span class="other"><input id="set-embed-model" type="text" aria-label="Embedding model" title="Embedding model"><button type="button" class="back" id="back-embed" title="Back to the list" aria-label="Back to the list" hidden>&#8617;</button></span></span>
         <input id="set-embed-url" type="text" aria-label="Embedding address" title="Address of the server holding this model; empty = the shared address">
       </div>
       <button id="btn-pull-embed" type="button" class="mini" title="Download the embedding model into Ollama">Fetch</button>
+    </div>
+  </div>
+  <div class="mrow" id="row-notebook">
+    <div class="mname" title="The model behind the &quot;LLM&quot; entries of marimo's chat and cell generator in the paper notebooks. Thinking is chosen in marimo's own model list"><span class="mtitle"><span class="dot idle" id="dot-notebook"></span>Coding Notebook LLM</span><span class="muse">Chat, cell generator (marimo)</span></div>
+    <div class="mbody">
+      <select id="set-notebook-model" aria-label="Coding Notebook LLM" title="Empty = the Main LLM above"></select>
     </div>
   </div>
   <p class="warnline" id="set-thinking-note" hidden>Thinking can cut answers off on smaller models.</p>
@@ -219,6 +248,7 @@
     </div>
   </div>
   <div class="kv store"><span title="Settings, search results, reports and conversations">Config &amp; data</span><div class="folders" id="set-store"></div></div>
+  <div class="kv" id="row-nb-sandbox"><span title="Paper notebooks run in a sandbox: only the paper's notebook folder is writable; your keys, notes and other folders stay hidden (Linux, bubblewrap)">Notebook sandbox</span><label class="switchrow"><input type="checkbox" id="set-nb-sandbox"><span id="set-nb-sandbox-state"></span></label></div>
 
   <h4>Saved data</h4>
   <div class="kv"><span>Conversations</span><div class="count"><b id="set-history"></b><button type="button" class="ibtn" id="reveal-history" title="Show in the file manager" aria-label="Show in the file manager"></button></div><button id="btn-history-clear" type="button" class="mini">Delete all</button></div>

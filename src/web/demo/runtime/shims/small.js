@@ -1,4 +1,5 @@
-/* Browser demo: small stand-ins for node:os, node:url, node:child_process
+/* Browser demo: small stand-ins for node:os, node:url, node:child_process,
+   node:net (the notebooks' marimo processes: installed version only)
    and the two npm packages the search never needs in the browser
    (fast-xml-parser for arXiv, which allows no browser requests; unpdf for
    reading PDFs in the paper chat, played back from a recording). The
@@ -31,6 +32,9 @@ export const execFile = (file, args, options, callback) => {
 	return { on() {}, kill() {} };
 };
 export const spawn = unavailable("starting programs");
+
+/* node:net -- no listening sockets in a browser */
+export const createServer = unavailable("starting servers");
 
 /* fast-xml-parser */
 export class XMLParser {

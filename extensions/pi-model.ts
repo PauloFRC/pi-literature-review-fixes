@@ -17,10 +17,11 @@
  */
 
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { browserModel, configuredGenerateModel, llmConfig, thinkingFor } from "../src/config.ts";
+import { browserModel, configuredGenerateModel, llmConfig, notebookModel, thinkingFor } from "../src/config.ts";
 import { createBackend, THINKING_TOKENS, type LlmBackend } from "../src/llm.ts";
 import { OUTPUT_RESERVE_TOKENS } from "../src/synthesis.ts";
 import type { GenerateCall, ModelProvider } from "../src/provider.ts";
+import { transcript, type NotebookTarget } from "../src/web/nbrelay.ts";
 
 export async function completeWithPiModel(ctx: ExtensionContext, options: GenerateCall, model = ctx.model): Promise<string> {
 	if (!model) throw new Error("no model selected in pi");
@@ -131,8 +132,45 @@ export function piSessionProvider(ctx: ExtensionContext): ModelProvider {
 			const name = nameOf(active()) ?? cfg.generateModel;
 			return { backend, explainModel: name, reviewModel: localReview || name };
 		},
+		notebookTarget: () => notebookTarget(ctx, active()),
 		choices: () => ctx.modelRegistry.getAvailable()
 			.filter((model) => !(model as { type?: string }).type || (model as { type?: string }).type === "chat")
 			.map((model) => ({ id: `${model.provider}/${model.id}`, label: model.name || model.id, local: LOCAL_URL.test(model.baseUrl ?? "") })),
+	};
+}
+
+/**
+ * The notebook's model inside pi: the "Coding Notebook LLM" of the Settings (a pi
+ * model), else the browser's LLM. A model on the OpenAI chat API is
+ * reached directly with pi's credentials (marimo's agent mode works);
+ * any other API goes through streamSimple as plain text (Manual mode).
+ */
+export async function notebookTarget(ctx: ExtensionContext, fallback: ExtensionContext["model"]): Promise<NotebookTarget> {
+	const id = notebookModel();
+	const slash = id.indexOf("/");
+	const model = (slash > 0 ? ctx.modelRegistry.find(id.slice(0, slash), id.slice(slash + 1)) : undefined) ?? fallback;
+	if (!model) throw new Error("no model selected for the notebook (Settings or /model in pi)");
+	const label = `${model.provider}/${model.id}`;
+	const local = LOCAL_URL.test(model.baseUrl ?? "");
+	if (model.api === "openai-completions") {
+		const auth = await ctx.modelRegistry.getApiKeyAndHeaders(model);
+		if (!auth.ok) throw new Error(auth.error);
+		const headers: Record<string, string> = { ...(model.headers ?? {}) };
+		for (const [key, value] of Object.entries(auth.headers ?? {})) if (typeof value === "string") headers[key] = value;
+		if (auth.apiKey) headers.authorization = `Bearer ${auth.apiKey}`;
+		return { kind: "openai", v1: (auth.baseUrl || model.baseUrl).replace(/\/+$/, ""), headers, model: model.id, label, local };
+	}
+	return {
+		kind: "text",
+		label,
+		local,
+		complete: async (system, turns, think, signal) => {
+			const response = await ctx.modelRegistry.streamSimple(model, {
+				systemPrompt: system,
+				messages: [{ role: "user", content: transcript(turns), timestamp: Date.now() }],
+			}, { ...(think ? { reasoning: "medium" as const } : {}), maxTokens: 8192, signal }).result();
+			if (response.stopReason === "error" || response.stopReason === "aborted") throw new Error(response.errorMessage || `generation ${response.stopReason}`);
+			return response.content.filter((part): part is { type: "text"; text: string } => part.type === "text").map((part) => part.text).join("");
+		},
 	};
 }

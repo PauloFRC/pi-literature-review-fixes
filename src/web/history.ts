@@ -57,14 +57,23 @@ export interface ConversationSummary {
 	report?: { name: string; url: string; stale?: boolean };
 	/** A chat on one PDF: that PDF's base name. */
 	paper?: string;
+	/** A chat's first question and how many it asked (tells chats on the
+	 * same paper apart). */
+	ask?: string;
+	asks?: number;
 }
 
 /** What a conversation produced: its newest result list and its newest
  * synthesis/chat report (file cards of the lit-synthesis stage). Pure. */
-export function conversationFiles(dialog: DialogState): { run?: string; report?: { name: string; url: string; stale?: boolean }; paper?: string } {
-	const out: { run?: string; report?: { name: string; url: string; stale?: boolean }; paper?: string } = {};
+export function conversationFiles(dialog: DialogState): { run?: string; report?: { name: string; url: string; stale?: boolean }; paper?: string; ask?: string; asks?: number } {
+	const out: { run?: string; report?: { name: string; url: string; stale?: boolean }; paper?: string; ask?: string; asks?: number } = {};
 	const scope = dialog.answers?.scope;
 	if (Array.isArray(scope) && scope.length === 1) out.paper = scope[0];
+	const asked = dialog.answers?.questions;
+	if (Array.isArray(asked) && asked.length && typeof asked[0] === "string") {
+		out.ask = asked[0].slice(0, 200);
+		out.asks = asked.length;
+	}
 	for (const message of dialog.messages) {
 		if (message.role === "results" && message.run) out.run = message.run;
 		if (message.role === "card" && message.card && message.card.kind === "file" && message.card.stage === "lit-synthesis" && message.card.url) {

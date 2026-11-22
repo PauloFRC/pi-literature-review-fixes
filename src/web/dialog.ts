@@ -1664,17 +1664,37 @@ function onBuildReport(state: DialogState, parts: ReportParts, ctx: DialogContex
 	});
 }
 
-/** The chat's paper letters (A, B ... in first-citation order over the
- * conversation, as the page shows them); the report keeps them. */
-function chatLetters(state: DialogState): Record<string, string> {
+/** Up to this many chosen papers get their letters (and their PDF tabs on
+ * the page) in the order of the choice, before any citation. Keep in step
+ * with SEED_LETTERS_MAX in static/app.js. */
+export const SEED_LETTERS_MAX = 8;
+
+/** A, B ... Z, AA, AB ... */
+export function paperLetter(n: number): string {
+	return n < 26 ? String.fromCharCode(65 + n) : `${String.fromCharCode(65 + Math.floor(n / 26) - 1)}${String.fromCharCode(65 + (n % 26))}`;
+}
+
+/** The library base name in a served PDF link ("/pdf/<base>.pdf#page=3"). */
+export function baseOfPdfHref(href: string | undefined): string {
+	const match = href ? /\/pdf\/([^?#/]+?)\.pdf(?:[?#]|$)/i.exec(href) : null;
+	if (!match) return "";
+	try { return decodeURIComponent(match[1]); } catch { return match[1]; }
+}
+
+/** The chat's paper letters, as the page shows them; the report keeps them.
+ * A chosen set of 2..SEED_LETTERS_MAX papers takes A, B ... in the order of
+ * the choice; any other paper gets the next letter at its first citation. */
+export function chatLetters(state: DialogState): Record<string, string> {
 	const out: Record<string, string> = {};
-	let n = 0;
+	const scope = state.answers.scope;
+	const seeds = Array.isArray(scope) && scope.length >= 2 && scope.length <= SEED_LETTERS_MAX ? scope : [];
+	const seeded = new Map(seeds.map((base, i) => [base, paperLetter(i)]));
+	let n = seeds.length;
 	for (const message of state.messages) {
-		const answer = message.role === "answer" ? message.answer?.answer : undefined;
-		for (const site of answer?.sites ?? []) {
+		const view = message.role === "answer" ? message.answer : undefined;
+		for (const site of view?.answer?.sites ?? []) {
 			if (site.paper_key in out) continue;
-			out[site.paper_key] = n < 26 ? String.fromCharCode(65 + n) : `${String.fromCharCode(65 + Math.floor(n / 26) - 1)}${String.fromCharCode(65 + (n % 26))}`;
-			n++;
+			out[site.paper_key] = seeded.get(baseOfPdfHref(view?.pdfUrls?.[site.paper_key])) ?? paperLetter(n++);
 		}
 	}
 	return out;

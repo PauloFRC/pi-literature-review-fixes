@@ -369,9 +369,10 @@ export function escapeHtml(text: string): string {
 	return text.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" })[char] as string);
 }
 
-/** Links a note may hold: web pages, mail, and "#page=N" jumps into the paper. */
+/** Links a note may hold: web pages, mail, "#page=N" jumps into the
+ * paper, and "#pdf=<base>&page=N" jumps into one paper of a collection. */
 export function safeHref(href: string): string | null {
-	return /^(https?:|mailto:|#page=\d+$)/i.test(href) ? href : null;
+	return /^(https?:|mailto:|#page=\d+$|#pdf=[^\n]+&page=\d+$)/i.test(href) ? href : null;
 }
 
 export function inlinesToHtml(runs: Inline[]): string {
