@@ -809,11 +809,12 @@ dialog.modal table.installrows a { display: block; font-size: 0.78rem; margin-to
 .viewtabs button.on { background: var(--accent); color: #fff; cursor: default; }
 .viewtabs button:not(.on):hover { background: #f1f1ec; color: var(--ink); }
 /* Save button: red only when the last save failed (tooltip says why);
-   "Notes saved" shows briefly after Ctrl+S or a click. */
+   a green tick shows briefly after Ctrl+S or a click. */
 .viewbar button.notes-save.error { color: var(--red); }
 .notes-view { position: relative; flex: none; display: flex; align-items: center; gap: 0.1rem; }
-.notes-saved { position: absolute; right: 100%; margin-right: 0.3rem; padding: 0.1rem 0.4rem; background: var(--paper); border-radius: 4px; pointer-events: none; font-size: 0.76rem; color: var(--muted); opacity: 0; transition: opacity 0.25s; white-space: nowrap; }
-.notes-saved.show { opacity: 1; }
+.viewbar button.notes-save.done, .viewbar button.notes-save.done:hover { color: var(--green); }
+/* "Saved" for screen readers only; the eye gets the green tick. */
+.notes-saved { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .notes-bar { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; padding: 0.35rem 1.1rem; border-bottom: 1px solid var(--line); background: #fbfbf9; }
 .notes-tools, .notes-bg { display: flex; align-items: center; gap: 0.1rem; flex-wrap: wrap; }
 .notes-bar button, .notes-bg button { display: inline-flex; align-items: center; justify-content: center; min-width: 1.75rem; height: 1.85rem; padding: 0 0.3rem; border: 0; border-radius: 5px; background: transparent; color: #3d3d3d; font-size: 0.82rem; }

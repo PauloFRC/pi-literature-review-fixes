@@ -71,3 +71,22 @@ assert.equal(safeHref("javascript:alert(1)"), null);
 assert.equal(safeHref("#page=12"), "#page=12");
 
 console.log("notemd ok");
+
+// Empty lines between blocks survive: written as a paragraph holding a
+// non-breaking space, read back as an empty paragraph.
+{
+	const spaced: Block[] = [
+		{ t: "p", c: [{ text: "one" }] },
+		{ t: "p", c: [] },
+		{ t: "p", c: [] },
+		{ t: "h", level: 2, c: [{ text: "two" }] },
+		{ t: "p", c: [] },
+		{ t: "ul", items: [[{ text: "three" }]] },
+	];
+	const markdown = noteToMarkdown({}, spaced);
+	assert.equal(markdown, "one\n\n&nbsp;\n\n&nbsp;\n\n## two\n\n&nbsp;\n\n- three\n");
+	assert.deepEqual(parseNote(markdown).blocks, spaced);
+	assert.equal(blocksToHtml([{ t: "p", c: [] }]), "<p><br></p>");
+	// Inside a paragraph's text the entity is ordinary text.
+	assert.deepEqual(parseNote("a\n&nbsp;\nb\n").blocks.length, 1);
+}

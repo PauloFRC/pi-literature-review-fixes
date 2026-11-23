@@ -14,8 +14,8 @@ All notable changes to this package are listed here. The format follows
   that names what is lost. Settings → Saved data counts notes and
   notebooks, each with Delete all.
 - Notes editor: text size (7 to 20 px) and zoom (50 to 200 %) in the
-  head, kept per browser; save button and Ctrl+S with a short
-  "Notes saved" (the notes still save by themselves).
+  head, kept per browser; save button and Ctrl+S, confirmed by a
+  short green tick (the notes still save by themselves).
 - Ctrl + mouse wheel (or a touchpad pinch) over the PDF viewer or the
   notes editor zooms that view at the pointer instead of the whole
   browser page.
@@ -24,6 +24,8 @@ All notable changes to this package are listed here. The format follows
 - Notes editor: page view (A4 pages; a paragraph, list item, picture
   or table that does not fit starts on the next page). Only a view,
   the note stays one running text.
+- Notes editor: empty lines between paragraphs are kept when a note
+  is saved and opened again (they were dropped).
 - The rail remembers its opened lists (History, Library, library
   folders) per browser; the two stage blocks start closed.
 - The web interface asks for port 37619 first (a free port when it is

@@ -203,9 +203,17 @@ function tableCell(runs: Inline[]): string {
 	return inlinesToMd(runs).replace(/[\\|]/g, (char) => `\\${char}`).replace(/\n/g, " ");
 }
 
+/** How an empty paragraph (a blank line the writer put between two
+ * blocks) is written in the file. */
+const EMPTY_LINE = "&nbsp;";
+
 function blockToMd(block: Block): string {
 	switch (block.t) {
-		case "p": return INDENT.repeat(clampLevel(block.indent ?? 0)) + inlinesToMd(block.c).split("\n").map(escapeLineStart).join("  \n");
+		case "p":
+			// An empty line of the note: Markdown has no empty paragraph, a
+			// paragraph holding one non-breaking space stands for it.
+			if (!block.c.length) return EMPTY_LINE;
+			return INDENT.repeat(clampLevel(block.indent ?? 0)) + inlinesToMd(block.c).split("\n").map(escapeLineStart).join("  \n");
 		case "h": return `${"#".repeat(block.level)} ${inlinesToMd(block.c).replace(/\n/g, " ")}`;
 		case "quote": return inlinesToMd(block.c).split("\n").map((line) => `> ${escapeLineStart(line)}`.trimEnd()).join("  \n");
 		case "ul":
@@ -323,6 +331,11 @@ export function parseNote(markdown: string): { meta: NoteMeta; blocks: Block[] }
 				index += 1;
 			}
 			blocks.push({ t: "table", rows });
+			continue;
+		}
+		if (line.trim() === EMPTY_LINE && (index + 1 >= lines.length || startsBlock(lines[index + 1]))) {
+			blocks.push({ t: "p", c: [] });
+			index += 1;
 			continue;
 		}
 		const parts: string[] = [line];

@@ -1389,7 +1389,9 @@ export function createNotes(app) {
 					else {
 						const runs = runsOf(node);
 						const indent = Math.min(MAX_LEVEL, Number(node.dataset && node.dataset.indent) || 0);
-						if (runs.length) blocks.push({ t: "p", c: runs, ...(indent ? { indent } : {}) });
+						// An empty line the writer left between blocks is kept
+						// (not in pasted text).
+						if (runs.length || !pasted) blocks.push({ t: "p", c: runs, ...(indent ? { indent } : {}) });
 					}
 				} else if (/^H[1-6]$/.test(tag)) {
 					const runs = runsOf(node);
@@ -1414,6 +1416,8 @@ export function createNotes(app) {
 			flushLoose();
 		};
 		visit(root);
+		// Empty lines at the end are not part of the note.
+		while (blocks.length && blocks[blocks.length - 1].t === "p" && !blocks[blocks.length - 1].c.length) blocks.pop();
 		return blocks;
 	}
 
@@ -1441,6 +1445,8 @@ export function createNotes(app) {
 	}
 	/** Save now (button, Ctrl+S) and say so briefly. */
 	let savedTimer = 0;
+	let savedIcon = "";
+	const SAVED_TICK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 	async function saveNow() {
 		if (!note.base) return;
 		commit();
@@ -1448,10 +1454,15 @@ export function createNotes(app) {
 		if (note.saving) await note.saving;
 		const shown = $("notes-saved");
 		if ($("btn-notes-save").classList.contains("error")) { app.toast(`The notes were not saved: ${$("btn-notes-save").title.replace(/^Not saved: | -- click to try again$/g, "")}`); return; }
-		shown.textContent = "Notes saved";
-		shown.classList.add("show");
+		// The button itself says it: a green tick for a moment (no text over
+		// the title in a narrow column); the word is for screen readers.
+		const button = $("btn-notes-save");
+		if (!savedIcon) savedIcon = button.innerHTML;
+		button.innerHTML = SAVED_TICK;
+		button.classList.add("done");
+		shown.textContent = "Saved";
 		clearTimeout(savedTimer);
-		savedTimer = setTimeout(() => shown.classList.remove("show"), 1800);
+		savedTimer = setTimeout(() => { button.innerHTML = savedIcon; button.classList.remove("done"); shown.textContent = ""; }, 1800);
 	}
 	$("btn-notes-save").addEventListener("mousedown", (event) => event.preventDefault());
 	$("btn-notes-save").addEventListener("click", () => saveNow());
