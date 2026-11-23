@@ -8,6 +8,29 @@ All notable changes to this package are listed here. The format follows
 
 ### Added
 
+- History lists notes and notebooks: a switch Chats | Notes | Notebooks
+  in the paper-chat History, entries per paper or shared folder with the
+  date of the last change, open with the PDF, delete with a confirmation
+  that names what is lost. Settings → Saved data counts notes and
+  notebooks, each with Delete all.
+- Notes editor: text size (7 to 20 px) and zoom (50 to 200 %) in the
+  head, kept per browser; save button and Ctrl+S with a short
+  "Notes saved" (the notes still save by themselves).
+- Ctrl + mouse wheel (or a touchpad pinch) over the PDF viewer or the
+  notes editor zooms that view at the pointer instead of the whole
+  browser page.
+- PDF viewer: dragging with the pressed mouse wheel (middle button)
+  moves the pages.
+- Notes editor: page view (A4 pages; a paragraph, list item, picture
+  or table that does not fit starts on the next page). Only a view,
+  the note stays one running text.
+- The rail remembers its opened lists (History, Library, library
+  folders) per browser; the two stage blocks start closed.
+- The web interface asks for port 37619 first (a free port when it is
+  taken), so the browser keeps its view settings from start to start.
+- Sidebar status line: the Main LLM's thinking as a small menu (the same
+  setting as in Settings).
+
 - Paper notebooks: a marimo notebook per library paper beside its PDF
   (notebook icon next to Chat and Notes, and on the paper's library
   row). The setup window lists the paper's sections from the PDF; the
@@ -36,6 +59,14 @@ All notable changes to this package are listed here. The format follows
 
 ### Changed
 
+- Notes editor: Enter puts the next paragraph directly on the next line
+  (no empty line between paragraphs); the HTML export matches.
+- Notes editor: Ctrl+B and Ctrl+I always reach the editor (Firefox
+  opened its bookmarks sidebar on Ctrl+B).
+- Notes editor: the coloured save dot in the head is gone (it looked
+  like the model's status dot); a failed save turns the save button red.
+- Notes editor: the blank / lined / grid page buttons are gone; every
+  page shows blank (the choice stays in the note's file).
 - Browser: a tick in the library only selects. It no longer starts a
   new chat or closes the PDF; the counter's menu says what happens
   with the selection.

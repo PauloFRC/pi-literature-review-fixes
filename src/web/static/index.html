@@ -45,6 +45,7 @@
         </details>
         <details id="hist-2" class="sub">
           <summary>History</summary>
+          <div class="histkind" id="hist-2-kind" role="group" aria-label="What the History lists"><button type="button" data-hist-kind="chats" class="on" aria-pressed="true" title="Paper chats and reports">Chats</button><button type="button" data-hist-kind="notes" aria-pressed="false" title="Your notes, newest first">Notes</button><button type="button" data-hist-kind="notebooks" aria-pressed="false" title="Your notebooks, newest first">Notebooks</button></div>
           <div id="hist-2-list" class="rail-list"><div class="rail-note">loading ...</div></div>
         </details>
       </div>
@@ -114,7 +115,8 @@
       <button type="button" class="rail-toggle notes-rail" id="btn-rail-notes" aria-label="Menu" title="Menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
       <span class="viewtabs" role="tablist"><button type="button" role="tab" data-view="chat" title="Chat about this paper" aria-label="Chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a7.5 7.5 0 0 1-11 6.6L4 20l1.4-4.5A7.5 7.5 0 1 1 20 12z"/></svg></button><button type="button" role="tab" data-view="notes" class="on" aria-selected="true" title="Your notes on this paper" aria-label="Notes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21H11"/><path d="M13 3l5 5v2"/><path d="M8.5 9h4M8.5 12.5h4"/><path d="M14 21h2.5l5-5-2.5-2.5-5 5z"/></svg></button><button type="button" role="tab" data-view="notebook" title="Notebook for this paper (marimo)" aria-label="Notebook"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8z"/><path d="M14 3v5h5"/><path d="M10 12.5l-2 2 2 2M14 12.5l2 2-2 2"/></svg></button></span><button type="button" class="icon termbtn" data-terminal title="Open a terminal in this paper's notebook folder" aria-label="Terminal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M7 9.5l3 2.5-3 2.5M12.5 15h4.5"/></svg></button>
       <b class="viewlabel" id="notes-title" title="Show the PDF"></b>
-      <div class="notes-bg" id="notes-bg"></div>
+      <div class="notes-bg" id="notes-bg" hidden></div>
+      <div class="notes-view"><span class="notes-saved" id="notes-saved" role="status" aria-live="polite"></span><button type="button" class="icon notes-pages" id="btn-notes-pages" title="Page view: the note as A4 pages" aria-label="Page view" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="8" rx="1"/><rect x="6" y="13.5" width="12" height="8" rx="1"/></svg></button><select class="notes-zoom" id="notes-size" title="Text size" aria-label="Text size"></select><select class="notes-zoom" id="notes-zoom" title="Zoom (text and pictures)" aria-label="Zoom"></select></div>
       <span class="notes-export">
         <button type="button" class="icon" id="btn-notes-export" title="Download or export these notes" aria-label="Export" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></button>
         <div class="exportmenu" id="notes-export-menu" role="menu" hidden>
@@ -124,7 +126,7 @@
           <button type="button" role="menuitem" data-export="folder" title="The note's folder: notes.md and its pictures">Show folder</button>
         </div>
       </span>
-      <span class="notes-state saved" id="notes-state" title="Saved"></span>
+      <button type="button" class="icon notes-save" id="btn-notes-save" title="Save (Ctrl+S) -- notes also save by themselves while you type" aria-label="Save"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h11l3 3v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/></svg></button>
     </div>
     <div class="notes-bar"><div class="notes-tools" id="notes-tools"></div><div class="notes-tabletools" id="notes-tabletools" hidden></div></div>
     <div class="notes-scroll"><div class="notepaper" id="notes-paper" data-bg="blank" spellcheck="true" aria-label="Notes"></div></div>
@@ -252,6 +254,8 @@
 
   <h4>Saved data</h4>
   <div class="kv"><span>Conversations</span><div class="count"><b id="set-history"></b><button type="button" class="ibtn" id="reveal-history" title="Show in the file manager" aria-label="Show in the file manager"></button></div><button id="btn-history-clear" type="button" class="mini">Delete all</button></div>
+  <div class="kv"><span title="Your notes on papers (text and images)">Notes</span><div class="count"><b id="set-notes"></b><button type="button" class="ibtn" id="reveal-notes" title="Show in the file manager" aria-label="Show in the file manager"></button></div><button id="btn-notes-clear" type="button" class="mini">Delete all</button></div>
+  <div class="kv"><span title="Your marimo notebooks on papers">Notebooks</span><div class="count"><b id="set-notebooks"></b><button type="button" class="ibtn" id="reveal-notebooks" title="Show in the file manager" aria-label="Show in the file manager"></button></div><button id="btn-notebooks-clear" type="button" class="mini">Delete all</button></div>
   <div class="kv"><span title="Searchable copies of your PDFs for the paper chat; rebuilt in the background when deleted">Indexes</span><div class="count"><b id="set-indexes"></b><button type="button" class="ibtn" id="reveal-indexes" title="Show in the file manager" aria-label="Show in the file manager"></button></div><div class="btns"><button id="btn-indexes-update" type="button" class="mini" title="Look for new or changed PDFs in your folders and index them">Update</button><button id="btn-indexes-clear" type="button" class="mini">Delete all</button></div></div>
   <div class="kv"><span title="Each search request keeps its keyword blocks, so the same request searches the same way again">Keyword blocks</span><div class="count"><b id="set-blocks"></b><button type="button" class="ibtn" id="reveal-blocks" title="Show in the file manager" aria-label="Show in the file manager"></button></div><button id="btn-blocks-clear" type="button" class="mini">Forget</button></div>
 

@@ -177,6 +177,9 @@ API:
 | GET, PUT | `/api/notes` | a paper's note (Markdown body, background) |
 | POST | `/api/notes/image` | store an image of a note (`?base=&page=`) |
 | GET | `/api/notes/list` | bases that have a note |
+| GET | `/api/notes/entries` | History list of notes: paper folders and collections with key, label, last change, image count; `open` null when the paper left the library |
+| POST | `/api/notes/delete` | `{key}` (folder name from the list or `@<id>`): delete one note (a collection keeps its notebook) |
+| POST | `/api/notes/clear` | delete every listed note |
 | POST | `/api/notes/proofread` | AI corrector: `{text, mode: spelling\|wording}` -> `{ok, corrected, diff, changes}` or `{ok: false, reason}` (409 without a model) |
 | GET | `/api/notes/export` | a note as one file (`format=md\|html`, images inside; `inline=1` for the print view) |
 | GET | `/api/paper` | paper info window (library record + OpenAlex) |

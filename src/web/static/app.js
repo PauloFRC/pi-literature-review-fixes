@@ -1362,9 +1362,29 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		entryTimer = setTimeout(tick, 450);
 	}
 
+	/* The rail's opened lists (History, Library, the library's folders) are
+	   kept per browser: the two stage blocks start closed, and opening one
+	   shows the lists as they were left. */
+	const RAIL_OPEN = "plr-rail-open";
+	const RAIL_SUBS = ["hist-1", "rail-library", "hist-2"];
+	function railMemory() {
+		try {
+			const kept = JSON.parse(localStorage.getItem(RAIL_OPEN) || "null") || {};
+			return { subs: kept.subs && typeof kept.subs === "object" ? kept.subs : {}, folders: Array.isArray(kept.folders) ? kept.folders : null };
+		} catch { return { subs: {}, folders: null }; }
+	}
+	function rememberRail() {
+		const memory = railMemory();
+		for (const id of RAIL_SUBS) memory.subs[id] = $(id).open;
+		// Folders opened by the find box are not the reader's choice.
+		const box = $("rail-library-list");
+		if (box.querySelector("details.lfolder") && !state.libOpenBefore) memory.folders = [...box.querySelectorAll("details.lfolder[open] > summary")].map((summary) => summary.title);
+		try { localStorage.setItem(RAIL_OPEN, JSON.stringify(memory)); } catch { /* storage blocked */ }
+	}
 	// Opening or closing a job's log is remembered per job ("toggle" does not bubble).
 	document.addEventListener("toggle", (event) => {
 		const node = event.target;
+		if (node instanceof HTMLDetailsElement && (RAIL_SUBS.includes(node.id) || node.classList.contains("lfolder"))) { rememberRail(); return; }
 		if (!(node instanceof HTMLDetailsElement) || !node.classList.contains("working")) return;
 		if (node.open) state.workingOpen.add(node.dataset.job); else state.workingOpen.delete(node.dataset.job);
 	}, true);
@@ -2943,13 +2963,56 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 			$("status").innerHTML = '<span class="dot"></span>Live demo · runs in your browser<br><span class="dot off"></span>AI models: installed version only';
 			return;
 		}
+		// The thinking menu of the status line stays while it is open.
+		if (thinkMenuOpen()) return;
 		const dot = (reachable) => `<span class="dot ${reachable === false ? "bad" : ""}"></span>`;
+		const level = p.thinking || "off";
+		const thinkingPick = `<button type="button" class="thinkpick" data-thinking="${esc(level)}" aria-haspopup="menu" aria-expanded="false" title="Thinking of the Main LLM (the same as in Settings): above Off, answers can take much longer or break off on modest hardware">${esc(level)}</button>`;
 		const down = (reachable, what) => (reachable === false ? ` <span class="down">-- not running: start ${what} first</span>` : "");
 		$("status").innerHTML = p.model
-			? `${dot(p.modelReachable)}model <b>${esc(p.model)}</b> ${esc(p.via)}${p.remote ? " (remote service)" : p.remote === false ? ", local" : ""} · thinking: ${esc(p.thinking || "off")}${p.generateThinking && p.generateThinking !== (p.thinking || "off") ? `, synthesis ${esc(p.generateThinking)}` : ""}${down(p.modelReachable, "the model server")}<br>${dot(p.embeddingsReachable)}embeddings <b>${esc(p.embeddings)}</b>, ${esc(p.embeddingsVia)}${down(p.embeddingsReachable, "the embedding server")}`
+			? `${dot(p.modelReachable)}model <b>${esc(p.model)}</b> ${esc(p.via)}${p.remote ? " (remote service)" : p.remote === false ? ", local" : ""} · <span class="nowrap">thinking ${thinkingPick}</span>${p.generateThinking && p.generateThinking !== (p.thinking || "off") ? `, synthesis ${esc(p.generateThinking)}` : ""}${down(p.modelReachable, "the model server")}<br>${dot(p.embeddingsReachable)}embeddings <b>${esc(p.embeddings)}</b>, ${esc(p.embeddingsVia)}${down(p.embeddingsReachable, "the embedding server")}`
 			: `<span class="dot bad"></span>no model selected ${p.kind === "pi" ? "(choose one with /model in pi)" : "(set the generation model in Settings)"}<br>${dot(p.embeddingsReachable)}embeddings <b>${esc(p.embeddings)}</b>${down(p.embeddingsReachable, "the embedding server")}`;
 	}
 
+	// Thinking picked in the status line (a small menu above the word):
+	// saved like the Settings field.
+	const THINKING_LEVELS = ["off", "low", "medium", "high"];
+	const thinkMenu = document.createElement("div");
+	thinkMenu.className = "exportmenu thinkmenu";
+	thinkMenu.setAttribute("role", "menu");
+	thinkMenu.hidden = true;
+	document.body.appendChild(thinkMenu);
+	const thinkMenuOpen = () => !thinkMenu.hidden;
+	function closeThinkMenu() {
+		thinkMenu.hidden = true;
+		const pick = $("status").querySelector("[data-thinking]");
+		if (pick) pick.setAttribute("aria-expanded", "false");
+	}
+	$("status").addEventListener("click", (event) => {
+		const pick = event.target.closest("button[data-thinking]");
+		if (!pick) return;
+		event.stopPropagation();
+		if (thinkMenuOpen()) return closeThinkMenu();
+		thinkMenu.innerHTML = THINKING_LEVELS.map((value) => `<button type="button" role="menuitemradio" aria-checked="${value === pick.dataset.thinking}" class="${value === pick.dataset.thinking ? "on" : ""}" data-level="${value}">${value}</button>`).join("");
+		const box = pick.getBoundingClientRect();
+		thinkMenu.style.left = `${Math.round(box.left)}px`;
+		thinkMenu.style.bottom = `${Math.round(window.innerHeight - box.top + 4)}px`;
+		thinkMenu.hidden = false;
+		pick.setAttribute("aria-expanded", "true");
+		thinkMenu.querySelector(".on")?.focus();
+	});
+	thinkMenu.addEventListener("click", async (event) => {
+		const item = event.target.closest("[data-level]");
+		if (!item) return;
+		closeThinkMenu();
+		try {
+			await post(BASE + "/api/settings", { thinking: item.dataset.level });
+			toast(`Thinking: ${item.dataset.level}`);
+		} catch (error) { toast(error.message); }
+		loadState();
+	});
+	document.addEventListener("click", (event) => { if (thinkMenuOpen() && !thinkMenu.contains(event.target)) closeThinkMenu(); });
+	document.addEventListener("keydown", (event) => { if (event.key === "Escape" && thinkMenuOpen()) closeThinkMenu(); });
 	const historyOpen = () => $("hist-1").open || $("hist-2").open;
 
 	/** Pen: write a note; pen on a page: the paper has a note. */
@@ -3024,7 +3087,8 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 			const opened = new Set([...box.querySelectorAll("details.lfolder[open] > summary")].map((summary) => summary.title));
 			const fresh = !box.querySelector("details.lfolder");
 			box.innerHTML = data.papers.length ? libraryTreeHtml(data.papers, data.dirs || [], data.store || "", data.folders || []) : "";
-			if (!fresh) for (const details of box.querySelectorAll("details.lfolder")) details.open = opened.has(details.querySelector(":scope > summary").title);
+			const kept = fresh ? railMemory().folders : null;
+			if (!fresh || kept) for (const details of box.querySelectorAll("details.lfolder")) details.open = (kept ? kept.includes(details.querySelector(":scope > summary").title) : opened.has(details.querySelector(":scope > summary").title));
 			if (state.flash && Date.now() < state.flash.until) {
 				for (const row of box.querySelectorAll("a.item.paper[data-base]")) {
 					if (!state.flash.bases.has(row.dataset.base)) continue;
@@ -3240,6 +3304,7 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		/** The papers whose details "Insert paper details" adds. */
 		paperBases: (base) => (isCollKey(base) ? collPapers(base) : [base]),
 		noted: (base) => {
+			refreshWork("notes");
 			if (!state.lib || isCollKey(base)) return;
 			const list = state.lib.noted || (state.lib.noted = []);
 			if (list.includes(base)) return;
@@ -3628,6 +3693,7 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 	}
 	/** The notebook symbol stays in the library row once a paper has one. */
 	function markNotebook(base) {
+		refreshWork("notebooks");
 		if (isCollKey(base)) { loadCollections(); return; }
 		if (!state.lib) return;
 		const list = state.lib.notebooks || (state.lib.notebooks = []);
@@ -4110,6 +4176,7 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 			const item = (entry) => `<a class="item past ${entry.current ? "current" : ""}" data-history="${esc(entry.id)}" title="${esc(shown(entry))}${entry.running ? " · still working" : ""}"><span>${entry.running ? '<i class="dot busy"></i>' : ""}${esc(shown(entry))}</span><small>${esc(when(entry.computed || entry.started))}</small><span class="acts">${filesHtml(entry)}<button type="button" class="trash" data-del="${esc(entry.id)}" title="Delete this conversation" aria-label="Delete">${trash}</button></span></a>`;
 			// Search conversations under stage 1, chats and reports under stage 2.
 			for (const [n, kind] of [[1, "search"], [2, "synthesis"]]) {
+				if (n === 2 && histKind !== "chats") { loadWork(); continue; }
 				// One list, newest first (older conversations from a working
 				// folder included: their files are still found there).
 				const mine = data.history.filter((entry) => entry.kind === kind);
@@ -4128,6 +4195,100 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		}
 	}
 	for (const id of ["hist-1", "hist-2"]) $(id).addEventListener("toggle", () => { if ($(id).open) loadHistory(); });
+	/* ---- History of stage 2: Chats | Notes | Notebooks ----
+	 * Notes and notebooks are listed per paper (or per shared folder of
+	 * several papers), newest change first; the trash deletes only that
+	 * kind, after a confirmation that names what is lost. */
+	let histKind = "chats";
+	try { const kept = localStorage.getItem("plr-hist-kind"); if (kept === "notes" || kept === "notebooks") histKind = kept; } catch { /* no storage */ }
+	function syncHistKind() {
+		for (const button of $("hist-2-kind").querySelectorAll("[data-hist-kind]")) {
+			const on = button.dataset.histKind === histKind;
+			button.classList.toggle("on", on);
+			button.setAttribute("aria-pressed", String(on));
+		}
+	}
+	syncHistKind();
+	$("hist-2-kind").addEventListener("click", (event) => {
+		const button = event.target.closest("[data-hist-kind]");
+		if (!button || button.dataset.histKind === histKind) return;
+		histKind = button.dataset.histKind;
+		try { localStorage.setItem("plr-hist-kind", histKind); } catch { /* no storage */ }
+		syncHistKind();
+		// The other kind's entries go at once: until the new list arrives a
+		// click would still open one of them.
+		$("hist-2-list").innerHTML = "";
+		loadHistory();
+	});
+	/** The entries last shown, by key (for the delete confirmation). */
+	const workShown = new Map();
+	async function loadWork() {
+		const kind = histKind;
+		const list = $("hist-2-list");
+		let entries;
+		try { entries = (await get(`${BASE}/api/${kind === "notes" ? "notes" : "notebook"}/entries`)).entries || []; } catch (error) { if (histKind === kind) list.innerHTML = `<div class="rail-note">${esc(error.message)}</div>`; return; }
+		if (histKind !== kind) return;
+		workShown.clear();
+		for (const entry of entries) workShown.set(entry.key, entry);
+		const when = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? "" : d.toLocaleString(undefined, { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }); };
+		const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+		const trash = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>';
+		const open = notesOpen() && notesModule ? state.notesKey : nbOpen() ? nb.base : null;
+		const item = (entry) => {
+			const extra = [entry.papers.length > 1 ? plural(entry.papers.length, "paper") : "", kind === "notebooks" && entry.notebooks > 1 ? plural(entry.notebooks, "notebook") : ""].filter(Boolean).join(" · ");
+			const tip = entry.open ? `${entry.title}${entry.running ? " · running" : ""}` : `${entry.title} · the PDF is no longer in the library`;
+			const current = entry.open && entry.open === open;
+			return `<a class="item past work ${entry.open ? "" : "gone"} ${current ? "current" : ""}" data-work-key="${esc(entry.key)}"${entry.open ? ` data-work-open="${esc(entry.open)}"` : ""} title="${esc(tip)}"><span>${entry.running ? '<i class="dot" title="Running"></i>' : ""}${esc(entry.label)}</span><small>${esc(when(entry.updated))}${extra ? ` · ${esc(extra)}` : ""}</small><span class="acts"><button type="button" class="trash" data-work-del="${esc(entry.key)}" title="Delete ${kind === "notes" ? "these notes" : "this notebook folder"}" aria-label="Delete">${trash}</button></span></a>`;
+		};
+		const all = historyAll.has(kind) || entries.length <= HISTORY_SHORT + 2;
+		const shown = all ? entries : entries.filter((entry, i) => i < HISTORY_SHORT || (entry.open && entry.open === open) || entry.running);
+		const more = entries.length > HISTORY_SHORT + 2 ? `<button type="button" class="hist-more" data-hist-more="${kind}">${all ? "Show fewer" : `Show all ${entries.length}`}</button>` : "";
+		list.innerHTML = shown.map(item).join("") + more;
+	}
+	/** Refresh the Notes or Notebooks list after a save or a new notebook
+	 * (at most every few seconds; only while that list is shown). */
+	let workTimer = 0;
+	function refreshWork(kind) {
+		if (histKind !== kind || !$("hist-2").open || workTimer) return;
+		workTimer = setTimeout(() => { workTimer = 0; if (histKind === kind) loadWork(); }, 1500);
+	}
+	/** Close the notes or the notebook of a subject before it is deleted
+	 * (an open notepad would save it again). */
+	async function closeWorkOf(kind, key) {
+		if (kind === "notes" && notesOpen() && notesModule && state.notesKey === key) await closeNotes();
+		if (kind === "notebooks" && nb.base === key) {
+			nb.poll++;
+			if (nbOpen()) showNbPane(false);
+			const frame = $("nb-frame");
+			frame.removeAttribute("src");
+			delete frame.dataset.src;
+			nb.base = null; nb.file = null; nb.info = null;
+		}
+	}
+	async function deleteWork(kind, key) {
+		const entry = workShown.get(key);
+		if (!entry) return;
+		const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+		const ok = kind === "notes"
+			? await confirmBox("Delete these notes?", `${entry.label} -- the text${entry.images ? ` and ${plural(entry.images, "image")}` : ""} will be deleted. This cannot be undone. The PDF${entry.papers.length > 1 ? "s" : ""}, chats and notebooks stay.`, "Delete notes")
+			: await confirmBox("Delete this notebook folder?", `${entry.label} -- ${plural(entry.notebooks, "notebook")} with everything in the folder (code, AGENTS.md) will be deleted${entry.running ? "; the running notebook stops first" : ""}. This cannot be undone. The PDF${entry.papers.length > 1 ? "s" : ""}, chats and notes stay.`, "Delete notebook folder");
+		if (!ok) return;
+		await closeWorkOf(kind, entry.open);
+		try {
+			await post(`${BASE}/api/${kind === "notes" ? "notes" : "notebook"}/delete`, { key });
+			toast(kind === "notes" ? "Notes deleted." : "Notebook folder deleted.");
+		} catch (error) { toast(error.message); }
+		loadWork();
+		loadLibrary();
+		if (entry.open && isCollKey(entry.open)) loadCollections();
+	}
+	async function openWork(kind, key) {
+		if (isCollKey(key)) await loadCollections();
+		if (!state.lib) await loadLibrary();
+		state.panelClosedByUser = false;
+		if (kind === "notes") await openNotes(key); else await openNotebook(key);
+		loadWork();
+	}
 	/** Look for new or changed PDFs in the library folders: the server
 	 * starts an index pass (new papers then rebuild the list). At most
 	 * once every few seconds unless forced (Settings button). */
@@ -4138,6 +4299,10 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		try { renderIndexing((await post(BASE + "/api/indexes/update")).indexing); } catch { /* the next opening tries again */ }
 	}
 	$("rail-library").addEventListener("toggle", () => { if ($("rail-library").open) { loadLibrary(); updateIndex(); } });
+	{
+		const kept = railMemory().subs;
+		for (const id of RAIL_SUBS) if (kept[id]) $(id).open = true;
+	}
 	// Opening a folder in the library tree: fresh list + index pass. Clicks
 	// on the tick box or the buttons in the folder row do not count.
 	$("rail-library-list").addEventListener("click", (event) => {
@@ -4162,7 +4327,7 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		}
 		const more = event.target.closest("[data-hist-more]");
 		if (more) {
-			const n = Number(more.dataset.histMore);
+			const n = /^\d+$/.test(more.dataset.histMore) ? Number(more.dataset.histMore) : more.dataset.histMore;
 			if (historyAll.has(n)) historyAll.delete(n); else historyAll.add(n);
 			loadHistory();
 			return;
@@ -4186,6 +4351,19 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 				showReport(`${BASE}/files/lit-search/${encodeURIComponent(file)}`, file);
 				setPopup(true);
 			} catch (error) { toast(error.message); } finally { rep.disabled = false; }
+			return;
+		}
+		const workDel = event.target.closest("button.trash[data-work-del]");
+		if (workDel) {
+			event.preventDefault();
+			event.stopPropagation();
+			deleteWork(histKind, workDel.dataset.workDel);
+			return;
+		}
+		const work = event.target.closest("a.item[data-work-key]");
+		if (work) {
+			event.preventDefault();
+			if (work.dataset.workOpen) openWork(histKind, work.dataset.workOpen);
 			return;
 		}
 		const del = event.target.closest("button.trash[data-del]");
@@ -4506,6 +4684,15 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		$("reveal-indexes").dataset.path = ix.dir;
 		$("reveal-indexes").hidden = !ix.count;
 		$("btn-indexes-clear").disabled = !ix.count;
+		state.settingsNotes = data.notes || 0;
+		state.settingsNotebooks = data.notebooks || 0;
+		for (const [kind, n, dir] of [["notes", data.notes || 0, data.notesDir], ["notebooks", data.notebooks || 0, data.notebooksDir]]) {
+			$(`set-${kind}`).textContent = String(n);
+			$(`reveal-${kind}`).innerHTML = ICON_REVEAL;
+			$(`reveal-${kind}`).dataset.path = dir;
+			$(`reveal-${kind}`).hidden = !n;
+			$(`btn-${kind}-clear`).disabled = !n;
+		}
 		$("reveal-blocks").innerHTML = ICON_REVEAL;
 		$("reveal-blocks").dataset.path = data.blockCacheDir;
 		$("set-title").title = `Configuration file: ${data.path}`;
@@ -4627,7 +4814,7 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 			toast(`${result.deleted} index${result.deleted === 1 ? "" : "es"} deleted; rebuilding in the background.`);
 		} catch (error) { $("set-error").textContent = error.message; }
 	});
-	for (const id of ["reveal-history", "reveal-blocks", "reveal-indexes"]) {
+	for (const id of ["reveal-history", "reveal-blocks", "reveal-indexes", "reveal-notes", "reveal-notebooks"]) {
 		$(id).addEventListener("click", () => post(BASE + "/api/reveal", { path: $(id).dataset.path }).catch((error) => toast(error.message)));
 	}
 	/** The model lists of the Settings: what each server offers (and,
@@ -4789,6 +4976,24 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 			toast(`${result.deleted} conversation${result.deleted === 1 ? "" : "s"} deleted.`);
 		} catch (error) { $("set-error").textContent = error.message; }
 	});
+	for (const kind of ["notes", "notebooks"]) {
+		$(`btn-${kind}-clear`).addEventListener("click", async () => {
+			const n = kind === "notes" ? state.settingsNotes || 0 : state.settingsNotebooks || 0;
+			const what = kind === "notes" ? `all notes (${n}), with their images` : `all notebook folders (${n}), with their code; running notebooks stop first`;
+			const ok = await confirmBox(`Delete all ${kind}?`, `Deletes ${what}. This cannot be undone. PDFs and chats stay.`, `Delete all ${kind}`);
+			if (!ok) return;
+			if (kind === "notes" && notesOpen() && notesModule) await closeNotes();
+			if (kind === "notebooks" && nb.base) await closeWorkOf("notebooks", nb.base);
+			try {
+				const result = await post(`${BASE}/api/${kind === "notes" ? "notes" : "notebook"}/clear`);
+				toast(`${result.deleted} ${kind === "notes" ? "note" : "notebook folder"}${result.deleted === 1 ? "" : "s"} deleted.`);
+			} catch (error) { $("set-error").textContent = error.message; }
+			await loadSettings();
+			loadLibrary();
+			loadCollections();
+			if (histKind === kind) loadWork();
+		});
+	}
 	$("btn-blocks-clear").addEventListener("click", async () => {
 		try {
 			const result = await post(BASE + "/api/blocks/clear");

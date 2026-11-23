@@ -16,7 +16,7 @@
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { openBrowser } from "../src/web/open.ts";
-import { startWebServer, type WebServer } from "../src/web/server.ts";
+import { DEFAULT_WEB_PORT, startWebServer, type WebServer } from "../src/web/server.ts";
 import { piSessionProvider } from "./pi-model.ts";
 
 /** Parse the command's arguments. Pure; exported for the test. */
@@ -75,6 +75,7 @@ export default function literatureWeb(pi: ExtensionAPI) {
 			try {
 				starting = startWebServer({
 					port: parsed.port,
+					preferPort: DEFAULT_WEB_PORT,
 					provider: piSessionProvider(ctx),
 					cwd: ctx.cwd,
 					backgroundIndex: true,

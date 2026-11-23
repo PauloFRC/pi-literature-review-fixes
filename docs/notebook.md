@@ -113,6 +113,9 @@ Opens the system terminal in the paper's notebook folder (created when missing):
 | `POST /api/notebook/head` | insert (or refresh) the paper-details cell in `{ base, file }` |
 | `POST /api/notebook/sections` | save `{ base, methods, sections }` for marimo's chat |
 | `POST /api/notebook/terminal`, `POST /api/notebook/reveal` | terminal / file manager in the folder |
+| `GET /api/notebook/entries` | the History list: every notebook folder (paper or collection) with key, label, newest change, number of notebooks, running flag; `open` is null when the paper left the library |
+| `POST /api/notebook/delete` | `{ key }` (a folder name from the list or `@<id>`): stops the folder's marimo processes, deletes the folder |
+| `POST /api/notebook/clear` | the same for every listed folder |
 | `/nb-llm/<key>/v1/models`, `/nb-llm/<key>/v1/chat/completions` | the relay (the per-process key instead of the interface's token) |
 
 Every route takes a paper's base or a collection's key `@<id>` as `base`. For a collection, `sections` is `{ "<base>": [ids] }` instead of a list.

@@ -103,9 +103,160 @@ export function createNotes(app) {
 		try { localStorage.setItem("plr-notes-bg", note.background); } catch { /* private window */ }
 		changed();
 	});
+	/* Zoom of the page (text and pictures), kept per browser; like a word
+	   processor's zoom it changes only the view, not the saved note. */
+	const ZOOMS = [50, 60, 75, 90, 100, 110, 125, 150, 175, 200];
+	$("notes-zoom").innerHTML = ZOOMS.map((value) => `<option value="${value}">${value} %</option>`).join("");
+	let zoomValue = 100;
+	function setZoom(value) {
+		zoomValue = ZOOMS.includes(value) ? value : 100;
+		$("notes-zoom").value = String(zoomValue);
+		applyZoom();
+	}
+	/** The scale of the page on screen: the chosen zoom, in the page view
+	 * times the factor that fits a page into the column's width. */
+	function viewScale() {
+		return Math.round((zoomValue / 100) * (paged ? Math.min(1, Math.max(0.3, (scrollBox.clientWidth - 24) / PAGE_W)) : 1) * 1000) / 1000;
+	}
+	function applyZoom() {
+		const scale = viewScale();
+		paper.style.zoom = scale === 1 ? "" : String(scale);
+	}
+	/* Page view: the note as A4 pages (96 px per inch, 20 mm margins) with a
+	   gap between them. Only a view: the note stays one running text. A
+	   paragraph, list item, picture or table that does not fit the rest of
+	   a page starts on the next one; nothing is split inside. The pushes
+	   are margins in a style sheet of their own (rules by position), so the
+	   note's elements stay untouched for saving, undo and export. */
+	const PAGE_W = 794, PAGE_H = 1123, PAGE_GAP = 16, PAGE_MARGIN = 76;
+	const scrollBox = section.querySelector(".notes-scroll");
+	const pageSheet = document.createElement("style");
+	document.head.appendChild(pageSheet);
+	let paged = false;
+	function layoutPages() {
+		if (!paged || section.hidden) { if (pageSheet.textContent) pageSheet.textContent = ""; return; }
+		const scale = viewScale();
+		// Measured without the pushes. The paper keeps its height meanwhile
+		// and the scroll position is put back: a shorter page in between
+		// would make the view jump.
+		const left = scrollBox.scrollLeft, down = scrollBox.scrollTop;
+		paper.style.minHeight = `${paper.getBoundingClientRect().height / scale}px`;
+		pageSheet.textContent = "";
+		const origin = paper.getBoundingClientRect().top;
+		const box = (node) => { const rect = node.getBoundingClientRect(); return { top: (rect.top - origin) / scale, bottom: (rect.bottom - origin) / scale }; };
+		// The pieces that move as a whole, top to bottom. A list moves item
+		// by item; its first item moves the list.
+		const units = [];
+		Array.from(paper.children).forEach((block, index) => {
+			const selector = `#notes-paper.paged > :nth-child(${index + 1})`;
+			const items = block.tagName === "UL" || block.tagName === "OL" ? Array.from(block.children) : [];
+			if (items.length > 1) items.forEach((item, at) => units.push({ ...box(item), selector: at ? `${selector} > :nth-child(${at + 1})` : selector }));
+			else units.push({ ...box(block), selector });
+		});
+		const period = PAGE_H + PAGE_GAP;
+		const rules = [];
+		let shift = 0, before = null, end = 0;
+		for (const unit of units) {
+			let top = unit.top + shift;
+			const height = unit.bottom - unit.top;
+			const page = Math.floor(top / period);
+			const first = page * period + PAGE_MARGIN, last = page * period + PAGE_H - PAGE_MARGIN;
+			if (before !== null && top > first + 1 && top + height > last + 0.5) {
+				const push = (page + 1) * period + PAGE_MARGIN - top;
+				// The gap to the piece before it (the margins as drawn) plus the push.
+				rules.push(`${unit.selector} { margin-top: ${(unit.top - before + push).toFixed(2)}px; }`);
+				shift += push;
+				top += push;
+			}
+			before = unit.bottom;
+			end = top + height;
+		}
+		const pages = Math.floor(Math.max(0, end - 1) / period) + 1;
+		rules.push(`#notes-paper.paged { min-height: ${pages * period - PAGE_GAP}px; }`);
+		pageSheet.textContent = rules.join("\n");
+		paper.style.minHeight = "";
+		if (scrollBox.scrollTop !== down) scrollBox.scrollTop = down;
+		if (scrollBox.scrollLeft !== left) scrollBox.scrollLeft = left;
+	}
+	function setPaged(on) {
+		paged = Boolean(on);
+		paper.style.minHeight = "";
+		paper.classList.toggle("paged", paged);
+		scrollBox.classList.toggle("paged", paged);
+		$("btn-notes-pages").classList.toggle("on", paged);
+		$("btn-notes-pages").setAttribute("aria-pressed", String(paged));
+		applyZoom();
+		layoutPages();
+	}
+	for (const [name, value] of [["--page-w", PAGE_W], ["--page-h", PAGE_H], ["--page-gap", PAGE_GAP], ["--page-m", PAGE_MARGIN]]) paper.style.setProperty(name, `${value}px`);
+	// Every change of the text lays the pages out again, before it is drawn.
+	new MutationObserver(() => { if (paged) layoutPages(); }).observe(paper, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["data-indent", "src", "width", "height"] });
+	paper.addEventListener("load", () => { if (paged) layoutPages(); }, true);
+	new ResizeObserver(() => { if (paged) { applyZoom(); layoutPages(); } }).observe(scrollBox);
+	if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => layoutPages());
+	$("btn-notes-pages").addEventListener("mousedown", (event) => event.preventDefault());
+	$("btn-notes-pages").addEventListener("click", () => {
+		setPaged(!paged);
+		try { localStorage.setItem("plr-notes-pages", paged ? "1" : ""); } catch { /* private window */ }
+	});
+	/* Text size of the page (px), kept per browser; the line height (and so
+	   the lined background) follows it. Headings scale with it. */
+	const SIZES = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 20];
+	$("notes-size").innerHTML = SIZES.map((value) => `<option value="${value}">${value}</option>`).join("");
+	function setSize(value) {
+		const size = SIZES.includes(value) ? value : 15;
+		$("notes-size").value = String(size);
+		paper.style.fontSize = size === 15 ? "" : `${size}px`;
+		paper.style.setProperty("--line-h", size === 15 ? "" : `${Math.round(size * 1.8)}px`);
+		if (size === 15) paper.style.removeProperty("--line-h");
+		layoutPages();
+	}
+	let savedSize = 15;
+	try { savedSize = Number(localStorage.getItem("plr-notes-size")) || 15; } catch { /* private window */ }
+	setSize(savedSize);
+	$("notes-size").addEventListener("change", () => {
+		setSize(Number($("notes-size").value));
+		try { localStorage.setItem("plr-notes-size", $("notes-size").value); } catch { /* private window */ }
+		paper.focus();
+	});
+	let savedZoom = 100;
+	try { savedZoom = Number(localStorage.getItem("plr-notes-zoom")) || 100; } catch { /* private window */ }
+	setZoom(savedZoom);
+	try { setPaged(localStorage.getItem("plr-notes-pages") === "1"); } catch { /* private window */ }
+	$("notes-zoom").addEventListener("change", () => {
+		setZoom(Number($("notes-zoom").value));
+		try { localStorage.setItem("plr-notes-zoom", $("notes-zoom").value); } catch { /* private window */ }
+		paper.focus();
+	});
+	/* Ctrl + wheel (and a touchpad pinch, which browsers send the same way)
+	   steps the page zoom instead of the browser's; the line under the
+	   pointer stays where it is. */
+	let wheelSum = 0;
+	scrollBox.addEventListener("wheel", (event) => {
+		if (!event.ctrlKey && !event.metaKey) return;
+		event.preventDefault();
+		const unit = event.deltaMode === 1 ? 33 : event.deltaMode === 2 ? 800 : 1;
+		wheelSum += event.deltaY * unit;
+		if (Math.abs(wheelSum) < 50) return;
+		const index = ZOOMS.indexOf(Number($("notes-zoom").value)) + (wheelSum < 0 ? 1 : -1);
+		wheelSum = 0;
+		if (index < 0 || index >= ZOOMS.length) return;
+		const hit = document.elementFromPoint(event.clientX, event.clientY);
+		let anchor = hit && paper.contains(hit) ? hit : paper;
+		while (anchor !== paper && anchor.parentElement !== paper) anchor = anchor.parentElement;
+		const before = anchor.getBoundingClientRect();
+		const part = before.height ? (event.clientY - before.top) / before.height : 0;
+		setZoom(ZOOMS[index]);
+		try { localStorage.setItem("plr-notes-zoom", String(ZOOMS[index])); } catch { /* private window */ }
+		const after = anchor.getBoundingClientRect();
+		scrollBox.scrollTop += after.top + part * after.height - event.clientY;
+	}, { passive: false });
+	/** Lined and grid pages: kept in the code and in each note's file, but
+	 * not offered (no buttons) and not shown; every page shows blank. */
+	const SHOW_BACKGROUNDS = false;
 	function setBackground(name) {
 		note.background = BACKGROUNDS.some(([value]) => value === name) ? name : "blank";
-		paper.dataset.bg = note.background;
+		paper.dataset.bg = SHOW_BACKGROUNDS ? note.background : "blank";
 		for (const button of $("notes-bg").querySelectorAll("[data-bg]")) button.classList.toggle("on", button.dataset.bg === note.background);
 	}
 	/** Pressed buttons follow the caret: block kind, bold, italic, code, table. */
@@ -525,6 +676,17 @@ export function createNotes(app) {
 		if (mod && !event.altKey && (event.key === "z" || event.key === "Z" || event.key === "y")) {
 			event.preventDefault();
 			undo(event.key === "y" || event.shiftKey ? 1 : -1);
+			return;
+		}
+		// Bold and italic: handled here and kept from the browser (Firefox
+		// opens its bookmarks with Ctrl+B and page info with Ctrl+I).
+		if (mod && !event.altKey && !event.shiftKey && (event.key.toLowerCase() === "b" || event.key.toLowerCase() === "i")) {
+			event.preventDefault();
+			commit();
+			command(event.key.toLowerCase() === "b" ? "bold" : "italic");
+			changed();
+			commit();
+			syncTools();
 			return;
 		}
 		if (event.key === " " && !mod && !event.altKey) {
@@ -1269,11 +1431,37 @@ export function createNotes(app) {
 		if (typed) note.groupTimer = setTimeout(commit, UNDO_GROUP_MS);
 		syncTools();
 	}
+	/** The save button turns red with the reason as tooltip only when a
+	 * save failed; otherwise the notes save quietly. */
+	const SAVE_TIP = "Save (Ctrl+S) -- notes also save by themselves while you type";
 	function setSaveState(kind, message = "") {
-		const mark = $("notes-state");
-		mark.className = `notes-state ${kind}`;
-		mark.title = kind === "saved" ? "Saved" : kind === "error" ? `Not saved: ${message}` : "Saving ...";
+		const button = $("btn-notes-save");
+		button.classList.toggle("error", kind === "error");
+		button.title = kind === "error" ? `Not saved: ${message} -- click to try again` : SAVE_TIP;
 	}
+	/** Save now (button, Ctrl+S) and say so briefly. */
+	let savedTimer = 0;
+	async function saveNow() {
+		if (!note.base) return;
+		commit();
+		await save();
+		if (note.saving) await note.saving;
+		const shown = $("notes-saved");
+		if ($("btn-notes-save").classList.contains("error")) { app.toast(`The notes were not saved: ${$("btn-notes-save").title.replace(/^Not saved: | -- click to try again$/g, "")}`); return; }
+		shown.textContent = "Notes saved";
+		shown.classList.add("show");
+		clearTimeout(savedTimer);
+		savedTimer = setTimeout(() => shown.classList.remove("show"), 1800);
+	}
+	$("btn-notes-save").addEventListener("mousedown", (event) => event.preventDefault());
+	$("btn-notes-save").addEventListener("click", () => saveNow());
+	// Ctrl+S (Cmd+S) while the notes are open saves them instead of the
+	// browser's "Save page" window.
+	document.addEventListener("keydown", (event) => {
+		if (section.hidden || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "s") return;
+		event.preventDefault();
+		saveNow();
+	});
 	function payload() {
 		return { base: note.base, markdown: noteToMarkdown({}, readBlocks(paper)), background: note.background };
 	}
@@ -1344,6 +1532,7 @@ export function createNotes(app) {
 	}
 	// A new note starts with the background last picked in this browser.
 	function localDefault() {
+		if (!SHOW_BACKGROUNDS) return "blank";
 		try { return localStorage.getItem("plr-notes-bg") || "blank"; } catch { return "blank"; }
 	}
 

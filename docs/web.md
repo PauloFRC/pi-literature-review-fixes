@@ -22,6 +22,9 @@ Both stages in the browser, on a local server: search and select with a results 
 npx pi-literature-review web [--port N] [--no-open] [--root DIR]
 ```
 
+- Port: 37619 by default, a free port when it is taken (a second server, another program). The browser keeps its view settings per address, so the same port keeps them from start to start.
+- Kept per browser: rail width, the rail's opened lists (History, Library, library folders; the two stage blocks start closed and open as they were left), notes text size, zoom and page view, report layout.
+
 - Needs Node.js 22.19 or newer. `npm install -g pi-literature-review` installs the command for good; from a checkout: `node src/cli.ts web`.
 - LLM: `llm.chatModel` with its address; empty = the generation model (`llm.generateModel`). Both are set under Settings.
 - `--root` sets the store (same as `PI_LITERATURE_REVIEW_HOME`).
@@ -206,7 +209,7 @@ A tick in the library only selects: the open chat, its sources and the PDF stay 
 Several selected papers share one folder for notes and notebooks (`<store>/collections/<id>/`: `collection.json`, `notes.md` + `img/`, `notebook/`).
 
 - Made without asking on the first **Open notes editor** or **Open notebook** over these papers. Folder name from first authors and years (`vos2023-calvillo2025`), title from the papers' short labels ("Vos et al. 2023 · Calvillo et al. 2025").
-- Found again by exactly the same set of papers: tick them again and open notes or notebook. One paper more or less is another set and another folder.
+- Found again by exactly the same set of papers: tick them again and open notes or notebook. One paper more or less is another set and another folder. Also listed under **History → Notes / Notebooks** ("2 papers").
 - The notes work like a paper's notes. A clip or a quote names the paper shown on the right ("Vos 2023, p. 4"); its page link (`#pdf=<base>&page=N`) opens that paper's PDF. **Insert paper details** adds one paragraph per paper.
 - The notebook: see [Paper notebooks](notebook.md#several-papers).
 - A renamed PDF stays a member: it is found again by its DOI.
@@ -292,9 +295,13 @@ One note per library paper, written beside its PDF.
 - Quote from the PDF: text selected in the viewer becomes a quote with "(Author Year, p. N)" linked to its page; a word split by a hyphen at a line end is joined again.
 - AI corrector: selected text gets two small buttons beside it, **spelling** (spelling, grammar, punctuation) and **wording** (alternative phrasing). The LLM runs with thinking off and is told the text's language (detected from its common small words). Fixed code (`src/web/proofread.ts`) checks the answer: a line break inside a paragraph is sent as a space (the model may join lines; a break goes only where its space is replaced); spelling allows only a correction (same paragraphs, length 70-140 %, at most about 30 % of the words changed); wording allows a rewrite but refuses another language, nearly all words replaced, a length outside 50-200 %, and any lost or new number, abbreviation or name with inner capitals or digits. A window opens at once and always reports: the changes (removed struck through, added green) with Apply or Discard, "No spelling or grammar mistakes found", or why nothing is offered. Applied word by word into the text, so bold, links and other marks stay; quotes, links, code and captions are never changed. Undo takes it back. Live demo: the buttons are greyed and open the install window.
 - Paper details: one button inserts title, authors, year, journal, DOI (or arXiv id) and citations, as in the paper's info window (library record; journal and citations from OpenAlex with the date of the count).
-- Page: blank, lined or grid (buttons in the head); kept per note, the last choice is the default for new notes (per browser).
+- Page: always blank. Lined and grid pages are still in the code and in a note's front matter (`background`), but not offered or shown.
+- Enter starts the next paragraph on the next line, without an empty line between (lists, quotes, tables and pictures keep a line of space around them).
+- Text size (in the head): 7 to 20 px (default 15); the line height follows it, headings scale with it. Zoom next to it: 50 to 200 % (Ctrl + mouse wheel steps through it), text and pictures together. Both change only the view, not the note, and are kept per browser.
+- Page view (button left of the text size): the note as A4 pages with 20 mm margins, fitted to the column's width. A paragraph, list item, picture or table that does not fit the rest of a page starts on the next one; nothing is split inside. Only a view: the saved note has no page breaks, and the print export breaks pages as the browser does.
+- Ctrl+B and Ctrl+I (Cmd on macOS) make bold and italic inside the notes; the browser's own shortcuts (Firefox: bookmarks, page info) do not open there.
 - Paste: formatted text keeps only what a note can hold; text without structure (as copied from a PDF: one line per printed line, also when a PDF viewer wraps the lines in div or span elements) becomes paragraphs: blank lines separate them, and so does a clearly short line that ends a sentence (the printed paragraph's last line); the other lines are joined, a word split by a hyphen at a line end is joined again, PDF ligatures (ﬁ, ﬂ, ﬀ) become plain letters, list-like lines keep their breaks. Pasted images (PNG, JPEG, GIF, WebP) are stored with the note.
-- Saved automatically shortly after typing; the dot right of the title shows the state (green saved, amber pending, red failed, tooltip says why).
+- Saved automatically shortly after typing. The save button in the head (or Ctrl+S, Cmd+S on macOS) saves at once and shows "Notes saved" briefly; Ctrl+S does not open the browser's "Save page" window while the notes are open. The button turns red when a save failed (tooltip says why; a click tries again).
 - Export (arrow in the head): Markdown (.md) or web page (.html), each one file with the pictures inside as data URLs; PDF opens the print view of the web page ("Save as PDF" there); Show folder opens the note's folder (installed version only). In exports, page links become plain text.
 - Live demo: notes work there too, kept in the visitor's browser (IndexedDB) like the History.
 
@@ -304,7 +311,7 @@ One note per library paper, written beside its PDF.
 | Images | `<store>/notes/<paper>/img/`, `p<page>-<n>.png` for PDF clips, `pasted-<n>.<ext>` |
 | Folder name | the paper's library name; a renamed PDF finds its note again by DOI |
 
-Markdown subset: `#` to `###`, paragraphs, `**bold**`, `*italic*`, `` `code` ``, links (http, https, mailto, `#page=N`), `>` quotes, `-` and `1.` lists, GFM tables, `---`, images as `![caption](img/p4-1.png "page 4")`. The same module (`src/notemd.ts`, browser copy `static/notemd.mjs`) writes and reads it on both sides. Routes: `GET`/`PUT /api/notes`, `POST /api/notes/image?base=&page=`, `GET /api/notes/list`, `GET /api/notes/export?base=&format=md|html[&inline=1]`, `GET /notes/<folder>/img/<file>`.
+Markdown subset: `#` to `###`, paragraphs, `**bold**`, `*italic*`, `` `code` ``, links (http, https, mailto, `#page=N`), `>` quotes, `-` and `1.` lists, GFM tables, `---`, images as `![caption](img/p4-1.png "page 4")`. The same module (`src/notemd.ts`, browser copy `static/notemd.mjs`) writes and reads it on both sides. Routes: `GET`/`PUT /api/notes`, `POST /api/notes/image?base=&page=`, `GET /api/notes/list`, `GET /api/notes/entries`, `POST /api/notes/delete`, `POST /api/notes/clear`, `GET /api/notes/export`?base=&format=md|html[&inline=1]`, `GET /notes/<folder>/img/<file>`.
 
 ### Notebook
 
@@ -346,6 +353,15 @@ Question order and wording are fixed in `src/web/dialog.ts`; the model only prop
 - Trash deletes the conversation file; reports and PDFs stay.
 - Conversations from older working folders still open with their lists and reports.
 
+### Notes and notebooks in the History
+
+Stage 2's History has a switch **Chats | Notes | Notebooks** (the choice is kept per browser).
+
+- **Notes**: one entry per paper and per shared folder, newest change of `notes.md` first. **Notebooks**: one entry per notebook folder with at least one notebook, newest notebook first; "3 notebooks" when there are several, a green dot while one runs.
+- Names: the paper's short label ("Vos et al. 2019 · Title"), a shared folder by its title with "2 papers". Newest ten, the rest behind **Show all n**.
+- Click: opens the notes or the notebook in the middle with the PDF (a shared folder with its paper tabs). A paper no longer in the library stays listed in grey (name from the folder's saved paper details) and does not open.
+- Trash: a window names what is lost ("the text and 3 images", "2 notebooks") and deletes for good. Notes delete the paper's folder under `notes/` (a shared folder keeps its notebook); notebooks delete the folder under `notebooks/` (or a shared folder's `notebook/`) after stopping its marimo processes. PDFs, chats and the other kind stay.
+
 ## Report panel and PDF viewer
 
 | Control | Action |
@@ -358,7 +374,7 @@ Question order and wording are fixed in `src/web/dialog.ts`; the model only prop
 | Close | Hides the panel |
 | Handle (right edge) | For a library PDF: folds the panel away and back; the PDF stays loaded. Hidden while the panel is enlarged |
 
-- PDFs open in the interface's own viewer (`static/pdfview.html`, pdf.js from `unpdf`): pages and text layer, zoom, fit width, page number. It jumps to the cited page and highlights the passage in every browser.
+- PDFs open in the interface's own viewer (`static/pdfview.html`, pdf.js from `unpdf`): pages and text layer, zoom, fit width, page number. Ctrl + mouse wheel (or a touchpad pinch) zooms at the pointer, a drag with the pressed mouse wheel moves the pages; the notes editor does the same in its zoom steps. It jumps to the cited page and highlights the passage in every browser.
 - Synthesis reports are served with PDF links rewritten to `/pdf/<file>`; the file on disk keeps its `file://` links.
 
 ## Protection
@@ -381,11 +397,11 @@ Settings writes `config.json` ([Configuration](configuration.md)); its path is t
 | Models | **Main LLM** (search keywords, paper chat, summaries, notes corrector) + Thinking (in Pi: **Follow pi (/model)** or one of Pi's models, `browserModel`; standalone: `llm.chatModel` + address). **Generation** (synthesis reports) + Thinking (`llm.generateModel` + address, `generateThinking`). **Embedding** (finds passages, RAG) + **Fetch** for Ollama. **Coding Notebook LLM** (`notebookModel`; empty = the Main LLM; in Pi one of Pi's models, standalone a model on the Main LLM's server; thinking is picked in marimo's own model list). **Advanced**: API dialect, shared address. |
 | Sources | Contact email; keys OpenAlex, Exa, Semantic Scholar, GitHub, LLM API; SearXNG address |
 | Folders | **Library** (PDF folders: show, remove, **+ Add folder**); **Config & data** (the store); **Notebook sandbox** (Linux, `notebookSandbox`) |
-| Saved data | Conversations (Delete all), Indexes with size (Delete all), Keyword blocks (Forget); each with a show-folder button |
+| Saved data | Conversations (Delete all), Notes (Delete all), Notebooks (Delete all; running notebooks stop first), Indexes with size (Delete all), Keyword blocks (Forget); each with a show-folder button. Deleting notes or notebooks asks first |
 
 - Each model row has a status dot: green = local server answers, red = it does not, grey = remote or not checked.
 - Model fields list what the server offers (Ollama `/api/tags`, OpenAI-compatible `/v1/models`), with **Other ...** for free text. An unreachable server leaves a text field.
-- Thinking above Off shows a red warning line.
+- Thinking above Off shows a red warning line. The Main LLM's thinking can also be changed in the status line at the bottom of the sidebar (click the level; same setting).
 - Keys are write-only (`POST /api/settings/key`): Save key, Remove, Cancel; **Get a free key** for OpenAlex and Semantic Scholar, **Get a key** link for Exa. The page sees only set / not set.
 - Delete all indexes (`POST /api/indexes/clear`) is refused while a chat, report or index job runs; the background pass rebuilds them.
 

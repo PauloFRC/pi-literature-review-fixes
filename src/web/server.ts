@@ -120,14 +120,14 @@ import {
 import { Indexer } from "./indexer.ts";
 import { type NoteBackground, NOTE_BACKGROUNDS } from "../notemd.ts";
 import { checkCorrection, PROOFREAD_MAX_CHARS, PROOFREAD_TIMEOUT_MS, type ProofreadMode, proofreadPrompt, systemFor } from "./proofread.ts";
-import { NOTE_IMAGE_DIR, NOTE_IMAGE_MAX_BYTES, NOTE_MAX_BYTES, collectionNoteHome, exportNoteIn, notedBases, noteImagePath, type NoteHome, type PaperRef, paperNoteHome, readNote, readNoteIn, saveNoteImageIn, writeNoteIn } from "../notes.ts";
+import { NOTE_IMAGE_DIR, NOTE_IMAGE_MAX_BYTES, NOTE_MAX_BYTES, NOTES_FILE, collectionNoteHome, deleteNoteIn, deletePaperNote, exportNoteIn, listNoteEntries, noteImageCount, notesRoot, notedBases, noteImagePath, type NoteHome, type PaperRef, paperNoteHome, readNote, readNoteIn, saveNoteImageIn, writeNoteIn } from "../notes.ts";
 import { type Collection, cleanMembers, COLLECTION_FILE, COLLECTION_NOTEBOOK_DIR, collectionDir, collectionKey, collectionsRoot, createCollection, deleteCollection, isCollectionKey, type LiveLibrary, listCollections, readCollection, updateCollection } from "../collections.ts";
 import { FILE_TYPES, indexSummary, listLibrary, listReports, listSearchRuns, listSessions, pdfFile, readRunPayload, safeName, searchCandidates, stageFile, stageOf } from "./files.ts";
 import { applyCardFilters, cardRows, describeCardFilters, hasCardFilters, parseCardFilters } from "./results.ts";
 import { revealFolder } from "./open.ts";
 import { checkTools, MarimoManager, openTerminal, uvPython } from "./marimo.ts";
 import { modelsList, relayChat, relayModelNames, sendRelayError } from "./nbrelay.ts";
-import { notebookBases, AGENTS_FILE, AGENTS_PARTS, type AgentsPart, agentsMarkdown, chosenPackages, collectionAgentsMarkdown, collectionHeadMarkdown, collectionMethodsText, collectionStem, ensureNotebookDir, findNotebookDir, headMarkdown, type HeadSection, isNotebookName, listNotebooks, methodsSystemText, nextNotebookName, notebookFolderBase, notebooksRoot, notebookStem, type NotebookPaper, PACKAGE_CHOICES, readLlmContext, setupNames, starterNotebookOf, withHeadMarkdown, writeLlmContext, type HeadFacts } from "../notebook.ts";
+import { notebookBases, deleteNotebookFolder, listNotebookEntries, notebookFolderByDir, AGENTS_FILE, AGENTS_PARTS, type AgentsPart, agentsMarkdown, chosenPackages, collectionAgentsMarkdown, collectionHeadMarkdown, collectionMethodsText, collectionStem, ensureNotebookDir, findNotebookDir, headMarkdown, type HeadSection, isNotebookName, listNotebooks, methodsSystemText, nextNotebookName, notebookFolderBase, notebooksRoot, notebookStem, type NotebookPaper, PACKAGE_CHOICES, readLlmContext, setupNames, starterNotebookOf, withHeadMarkdown, writeLlmContext, type HeadFacts } from "../notebook.ts";
 import { type PaperOutline, paperOutline } from "../outline.ts";
 import { notebookModel, notebookSandbox } from "../config.ts";
 import { intakeFromForm, QUERY_BLOCK_MAX, QUERY_BLOCK_MIN, type SearchForm } from "./intake.ts";
@@ -180,6 +180,9 @@ export interface WebDeps {
 	rememberDownloadDir: (folder: string) => void;
 }
 
+/** The port the interface asks for first (see WebServerOptions.preferPort). */
+export const DEFAULT_WEB_PORT = 37619;
+
 export interface WebServerOptions {
 	/** Data root (lit-search/ ... live here); default outputRoot(). */
 	root?: string;
@@ -191,6 +194,10 @@ export interface WebServerOptions {
 	blockCacheFile?: string;
 	/** 0 (default) = any free port. */
 	port?: number;
+	/** Tried first when `port` is not given; taken already = any free port.
+	 * A browser keeps its settings per address, so the same port from start
+	 * to start keeps zoom, widths and the opened rail lists. */
+	preferPort?: number;
 	token?: string;
 	provider: ModelProvider;
 	deps?: Partial<WebDeps>;
@@ -1378,6 +1385,91 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 			updated: collection.updated,
 		};
 	};
+	/** The notes and notebooks the History lists: one entry per paper
+	 * folder and per collection, newest first. `key` names the entry for a
+	 * delete (a folder name, or "@<id>"); `open` is what the page opens
+	 * (a library base or "@<id>"), null when the paper left the library. */
+	interface WorkEntry {
+		key: string;
+		open: string | null;
+		label: string;
+		title: string;
+		updated: string;
+		papers: string[];
+		images?: number;
+		notebooks?: number;
+		running?: boolean;
+	}
+	const workLabels = () => {
+		const papers = new Map(listLibrary(root, cwd, deps.matchLibrary(root)).papers.map((paper) => [paper.base, paper]));
+		const label = (base: string, fallback: string) => {
+			const paper = papers.get(base);
+			return paper ? paperShortLabel({ title: paper.title ?? "", authors: paper.authors ?? [], year: paper.year ?? null }) || paper.title || base : fallback || base;
+		};
+		return { papers, label };
+	};
+	const newestFirst = (entries: WorkEntry[]) => entries.sort((a, b) => b.updated.localeCompare(a.updated));
+	const noteEntries = (): WorkEntry[] => {
+		const { papers, label } = workLabels();
+		const out: WorkEntry[] = listNoteEntries(root).map((entry) => ({
+			key: entry.dir,
+			open: papers.has(entry.paper) ? entry.paper : null,
+			label: label(entry.paper, entry.title),
+			title: entry.title || entry.paper,
+			updated: entry.updated,
+			papers: entry.paper ? [entry.paper] : [],
+			images: entry.images,
+		}));
+		for (const collection of listCollections(root, liveLibrary())) {
+			const folder = collectionDir(root, collection.id)!;
+			let time: number;
+			try { time = statSync(join(folder, NOTES_FILE)).mtimeMs; } catch { continue; }
+			const key = collectionKey(collection.id);
+			out.push({ key, open: key, label: collection.name, title: collection.name, updated: new Date(time).toISOString(), papers: collection.papers.map((paper) => paper.base), images: noteImageCount(folder) });
+		}
+		return newestFirst(out);
+	};
+	const notebookEntries = (): WorkEntry[] => {
+		const { papers, label } = workLabels();
+		const out: WorkEntry[] = listNotebookEntries(root).map((entry) => ({
+			key: entry.dir,
+			open: papers.has(entry.paper) ? entry.paper : null,
+			label: label(entry.paper, entry.title),
+			title: entry.title || entry.paper,
+			updated: entry.updated,
+			papers: entry.paper ? [entry.paper] : [],
+			notebooks: entry.files.length,
+			running: marimo.running(entry.folder).length > 0,
+		}));
+		for (const collection of listCollections(root, liveLibrary())) {
+			const folder = collectionNotebookFolder(collection);
+			const files = listNotebooks(folder);
+			if (!files.length) continue;
+			const key = collectionKey(collection.id);
+			out.push({ key, open: key, label: collection.name, title: collection.name, updated: files[0].updated, papers: collection.papers.map((paper) => paper.base), notebooks: files.length, running: marimo.running(folder).length > 0 });
+		}
+		return newestFirst(out);
+	};
+	/** Delete one note (paper folder or a collection's notes.md + images). */
+	const deleteNoteEntry = (key: string): boolean => {
+		if (key.startsWith("@")) {
+			if (!isCollectionKey(key)) return false;
+			const folder = collectionDir(root, key.slice(1));
+			return folder ? deleteNoteIn(folder) : false;
+		}
+		return deletePaperNote(root, key);
+	};
+	/** Delete one notebook folder (paper or collection); its marimo processes stop first. */
+	const deleteNotebookEntry = (key: string): boolean => {
+		let folder: string | null;
+		if (key.startsWith("@")) {
+			const collection = isCollectionKey(key) ? readCollection(root, key.slice(1)) : null;
+			folder = collection ? collectionNotebookFolder(collection) : null;
+		} else folder = notebookFolderByDir(root, key);
+		if (!folder) return false;
+		marimo.stopFolder(folder);
+		return deleteNotebookFolder(folder);
+	};
 	/** Members from a request: library papers only, DOI and title from the library. */
 	const collectionMembers = (list: unknown): Array<{ base: string; doi?: string; title?: string }> => {
 		const wanted = Array.isArray(list) ? list.filter((base): base is string => typeof base === "string") : [];
@@ -1831,6 +1923,26 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 			// A running notebook of the collection is stopped first.
 			marimo.stopFolder(collectionNotebookFolder(collection));
 			return json(res, 200, { ok: deleteCollection(root, collection.id) });
+		}
+		/* ---- notes and notebooks in the History (list, delete one, delete all) ---- */
+		if (route === "GET /api/notes/entries") return json(res, 200, { entries: noteEntries() });
+		if (route === "GET /api/notebook/entries") return json(res, 200, { entries: notebookEntries() });
+		if (route === "POST /api/notes/delete" || route === "POST /api/notebook/delete") {
+			const body = (await readBody(req)) as Record<string, unknown>;
+			const key = typeof body.key === "string" ? body.key : "";
+			const deleted = route === "POST /api/notes/delete" ? deleteNoteEntry(key) : deleteNotebookEntry(key);
+			if (!deleted) throw new HttpError(404, "nothing to delete under this name");
+			return json(res, 200, { deleted });
+		}
+		if (route === "POST /api/notes/clear") {
+			let deleted = 0;
+			for (const entry of noteEntries()) if (deleteNoteEntry(entry.key)) deleted++;
+			return json(res, 200, { deleted });
+		}
+		if (route === "POST /api/notebook/clear") {
+			let deleted = 0;
+			for (const entry of notebookEntries()) if (deleteNotebookEntry(entry.key)) deleted++;
+			return json(res, 200, { deleted });
 		}
 		/* ---- paper notebooks (marimo; notebook.ts, marimo.ts, nbrelay.ts) ---- */
 		// "base" is a library paper's base, or "@<id>" for a collection.
@@ -2501,7 +2613,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 
 		/* ---- settings ---- */
 		if (route === "GET /api/settings") {
-			return json(res, 200, { ...storedConfigView(), notebookTools: options.demo ? null : await checkTools(), path: configPath(), resolved: llmConfig(), models: await modelRows(), mailtoResolved: contactMailto(), embedState, historyDir: historyRoot, blockCacheDir: dirname(blockCacheFile), configDir: dirname(configPath()), indexes: indexUsage(), conversations: listConversations(historyRoot).conversations.length, savedBlocks: blockCacheSize(blockCacheFile) });
+			return json(res, 200, { ...storedConfigView(), notebookTools: options.demo ? null : await checkTools(), path: configPath(), resolved: llmConfig(), models: await modelRows(), mailtoResolved: contactMailto(), embedState, historyDir: historyRoot, blockCacheDir: dirname(blockCacheFile), configDir: dirname(configPath()), indexes: indexUsage(), conversations: listConversations(historyRoot).conversations.length, notes: noteEntries().length, notebooks: notebookEntries().length, notesDir: notesRoot(root), notebooksDir: notebooksRoot(root), savedBlocks: blockCacheSize(blockCacheFile) });
 		}
 		// The models a server offers, for the Settings' model lists: the
 		// address and dialect as the page shows them (unsaved edits too);
@@ -2661,13 +2773,18 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 	});
 	server.keepAliveTimeout = 5_000;
 
-	await new Promise<void>((resolve, reject) => {
+	const listen = (wanted: number) => new Promise<void>((resolve, reject) => {
 		server.once("error", reject);
-		server.listen(options.port ?? 0, "127.0.0.1", () => {
+		server.listen(wanted, "127.0.0.1", () => {
 			server.off("error", reject);
 			resolve();
 		});
 	});
+	if (options.port === undefined && options.preferPort) {
+		await listen(options.preferPort).catch(() => listen(0));
+	} else {
+		await listen(options.port ?? 0);
+	}
 	port = (server.address() as AddressInfo).port;
 	// The first background pass a moment after the start (the page loads first).
 	if (options.backgroundIndex) setTimeout(kickIndex, 3_000).unref();

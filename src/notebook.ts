@@ -16,7 +16,7 @@
  * per paper (LlmContext.papers).
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { noteDirName, type PaperRef } from "./notes.ts";
 
@@ -158,6 +158,54 @@ export function notebookBases(store: string): string[] {
 		if (meta.paper && listNotebooks(folder).length) out.push(meta.paper);
 	}
 	return out;
+}
+
+/** A paper's notebook folder as the History lists it. */
+export interface NotebookEntry {
+	/** Folder name below notebooks/. */
+	dir: string;
+	folder: string;
+	/** Base, DOI and title from the folder's paper file. */
+	paper: string;
+	doi: string;
+	title: string;
+	/** Last change of the newest notebook (ISO). */
+	updated: string;
+	/** Notebook files, newest first. */
+	files: string[];
+}
+
+/** Every paper notebook folder with at least one notebook, newest first. */
+export function listNotebookEntries(store: string): NotebookEntry[] {
+	const root = notebooksRoot(store);
+	if (!existsSync(root)) return [];
+	const out: NotebookEntry[] = [];
+	for (const entry of readdirSync(root, { withFileTypes: true })) {
+		if (!entry.isDirectory()) continue;
+		const folder = join(root, entry.name);
+		const files = listNotebooks(folder);
+		if (!files.length) continue;
+		const meta = readPaperFile(folder);
+		out.push({ dir: entry.name, folder, paper: meta.paper ?? "", doi: meta.doi ?? "", title: meta.title ?? "", updated: files[0].updated, files: files.map((file) => file.name) });
+	}
+	return out.sort((a, b) => b.updated.localeCompare(a.updated));
+}
+
+/** A paper's notebook folder by its folder name, or null unless the name
+ * is one of the folders in notebooks/ (no paths, nothing outside). */
+export function notebookFolderByDir(store: string, dir: string): string | null {
+	const root = notebooksRoot(store);
+	if (!dir || dir === "." || dir === ".." || /[\\/]/.test(dir) || !existsSync(root)) return null;
+	const found = readdirSync(root, { withFileTypes: true }).some((entry) => entry.isDirectory() && entry.name === dir);
+	return found ? join(root, dir) : null;
+}
+
+/** Delete a notebook folder with everything in it (notebooks, AGENTS.md,
+ * the paper and LLM files). The caller stops its marimo processes first. */
+export function deleteNotebookFolder(folder: string): boolean {
+	if (!existsSync(folder)) return false;
+	rmSync(folder, { recursive: true, force: true });
+	return true;
 }
 
 /** A safe notebook file name inside the folder (no paths). */

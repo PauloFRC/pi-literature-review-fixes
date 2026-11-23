@@ -74,7 +74,7 @@ button.primary:hover { background: #000000; }
 .rail-list a.item.past { white-space: normal; line-height: 1.25; padding-top: 0.3rem; padding-bottom: 0.3rem; }
 .rail-list a.item.past span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rail-list a.item.past small { display: block; color: var(--muted); font-size: 0.7rem; }
-.rail-list a.item.past.current { background: #fff; border-left: 2px solid var(--accent); cursor: default; }
+.rail-list a.item.past.current { background: #fff; border-left: 2px solid var(--accent); }
 .rail-list a.item.past { position: relative; padding-right: 0.4rem; }
 /* A conversation's own files (report, PRISMA diagram) and its trash, at the right. */
 .rail-list a.item.past .acts { position: absolute; right: 0.2rem; top: 0.25rem; display: none; gap: 0.05rem; padding-left: 0.3rem; background: #fff; box-shadow: -0.6rem 0 0.5rem #fff; }
@@ -92,6 +92,20 @@ button.primary:hover { background: #000000; }
 .rail-list details.other { margin: 0.2rem 0 0 0.4rem; font-size: 0.78rem; }
 .rail-list details.other summary { font-weight: 400; color: var(--muted); }
 .rail-list .sub { padding: 0.35rem 0.3rem 0.1rem 0.9rem; color: var(--muted); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; }
+/* Thinking in the status line: reads like the words around it, a small
+   caret shows it can be changed. */
+.status .thinkpick { display: inline-flex; align-items: center; gap: 0.15rem; font: inherit; font-weight: 600; color: var(--ink); margin: 0; padding: 0 0.2rem; border: 0; border-radius: 4px; background: transparent; cursor: pointer; }
+.status .thinkpick::after { content: ""; width: 0.45rem; height: 0.3rem; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23777' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat center / contain; }
+.status .thinkpick:hover, .status .thinkpick[aria-expanded="true"] { background: #ecece6; }
+.exportmenu.thinkmenu { position: fixed; top: auto; right: auto; min-width: 6.5rem; z-index: 60; }
+.exportmenu.thinkmenu button.on { font-weight: 600; background: #f1f1ec; }
+.histkind { display: flex; margin: 0.15rem 0.3rem 0.3rem 0.9rem; border: 1px solid #d6d6d0; border-radius: 7px; overflow: hidden; }
+.histkind button { flex: 1; border: 0; border-radius: 0; background: transparent; padding: 0.15rem 0.3rem; font-size: 0.74rem; color: var(--muted); cursor: pointer; }
+.histkind button + button { border-left: 1px solid #d6d6d0; }
+.histkind button.on { background: #2a2a2a; color: #fff; cursor: default; }
+.histkind button:not(.on):hover { background: #fff; color: var(--ink); }
+.rail-list a.item.past.gone > span:first-child { color: var(--muted); }
+.rail-list a.item.past.gone { cursor: default; }
 .rail-list .hist-more { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 0.3rem 0.3rem 0.3rem 0.9rem; font-size: 0.76rem; color: var(--muted); cursor: pointer; border-radius: 3px; }
 .rail-list .hist-more:hover { color: var(--ink); background: #ecece6; }
 .rail-note { font-size: 0.72rem; color: var(--muted); padding: 0.15rem 0.3rem 0 0.9rem; }
@@ -794,10 +808,12 @@ dialog.modal table.installrows a { display: block; font-size: 0.78rem; margin-to
 .viewtabs button + button { border-left: 1px solid #c9c9c2; }
 .viewtabs button.on { background: var(--accent); color: #fff; cursor: default; }
 .viewtabs button:not(.on):hover { background: #f1f1ec; color: var(--ink); }
-.notes-state { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #b9b9b2; }
-.notes-state.saved { background: var(--green); }
-.notes-state.dirty { background: var(--amber); }
-.notes-state.error { background: var(--red); }
+/* Save button: red only when the last save failed (tooltip says why);
+   "Notes saved" shows briefly after Ctrl+S or a click. */
+.viewbar button.notes-save.error { color: var(--red); }
+.notes-view { position: relative; flex: none; display: flex; align-items: center; gap: 0.1rem; }
+.notes-saved { position: absolute; right: 100%; margin-right: 0.3rem; padding: 0.1rem 0.4rem; background: var(--paper); border-radius: 4px; pointer-events: none; font-size: 0.76rem; color: var(--muted); opacity: 0; transition: opacity 0.25s; white-space: nowrap; }
+.notes-saved.show { opacity: 1; }
 .notes-bar { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; padding: 0.35rem 1.1rem; border-bottom: 1px solid var(--line); background: #fbfbf9; }
 .notes-tools, .notes-bg { display: flex; align-items: center; gap: 0.1rem; flex-wrap: wrap; }
 .notes-bar button, .notes-bg button { display: inline-flex; align-items: center; justify-content: center; min-width: 1.75rem; height: 1.85rem; padding: 0 0.3rem; border: 0; border-radius: 5px; background: transparent; color: #3d3d3d; font-size: 0.82rem; }
@@ -807,16 +823,27 @@ dialog.modal table.installrows a { display: block; font-size: 0.78rem; margin-to
 .notes-bar .mono { font-family: "DejaVu Sans Mono", Consolas, monospace; font-size: 0.76rem; }
 .notes-bar .sep { width: 1px; height: 1.2rem; margin: 0 0.3rem; background: #d6d6d0; }
 .notes-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 1.2rem 1.2rem 3rem; }
-.notepaper { --line-h: 1.75rem; max-width: 46rem; min-height: 100%; margin: 0 auto; padding: 1.2rem 1.6rem 4rem; background-color: #fff; border: 1px solid #e4e4de; border-radius: 6px; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04); font-size: 0.97rem; line-height: var(--line-h); color: var(--ink); outline: none; overflow-wrap: anywhere; }
+.notepaper { --line-h: 27px; max-width: 46rem; min-height: 100%; margin: 0 auto; padding: 1.2rem 1.6rem 4rem; background-color: #fff; border: 1px solid #e4e4de; border-radius: 6px; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04); font-size: 15px; line-height: var(--line-h); color: var(--ink); outline: none; overflow-wrap: anywhere; }
+/* Page view: A4 pages drawn as the paper's background (white page, then
+   a gap), sizes set by notes.js; the pushes to the next page are its own
+   rules. */
+.notes-scroll.paged { padding: 12px; background: #e9e9e4; }
+.notepaper.paged { width: var(--page-w); max-width: none; padding: var(--page-m); border: 0; border-radius: 0; box-shadow: none; background-color: transparent; background-image: linear-gradient(to bottom, #fff 0, #fff var(--page-h), transparent var(--page-h)); background-size: 100% calc(var(--page-h) + var(--page-gap)); background-repeat: repeat-y; }
+.notepaper.paged > :first-child { margin-top: 0; }
+.viewbar button.notes-pages.on { background: #e2e2dc; color: var(--ink); }
 /* Lined: one rule per text line; grid: 5 mm squares like squared paper. */
 .notepaper[data-bg="lined"] { background-image: linear-gradient(to bottom, transparent calc(var(--line-h) - 1px), #d9e3ec calc(var(--line-h) - 1px)); background-size: 100% var(--line-h); background-position: 0 1.2rem; }
 .notepaper[data-bg="grid"] { background-image: linear-gradient(to bottom, #e3e8ee 1px, transparent 1px), linear-gradient(to right, #e3e8ee 1px, transparent 1px); background-size: 0.875rem 0.875rem; background-position: -1px 1.2rem; }
 .notepaper > :first-child { margin-top: 0; }
-.notepaper p, .notepaper ul, .notepaper ol, .notepaper blockquote, .notepaper table, .notepaper figure { margin: 0 0 var(--line-h); }
-.notepaper h1, .notepaper h2, .notepaper h3 { margin: 0 0 calc(var(--line-h) / 2); line-height: var(--line-h); }
-.notepaper h1 { font-size: 1.45rem; }
-.notepaper h2 { font-size: 1.2rem; }
-.notepaper h3 { font-size: 1.02rem; }
+/* Enter starts the next paragraph on the next line (no blank line between
+   paragraphs); lists, quotes, tables and pictures keep a line around them. */
+.notepaper p { margin: 0; }
+.notepaper ul, .notepaper ol, .notepaper blockquote, .notepaper table, .notepaper figure { margin: 0 0 var(--line-h); }
+.notepaper p + ul, .notepaper p + ol, .notepaper p + blockquote, .notepaper p + table, .notepaper p + figure, .notepaper p + hr { margin-top: var(--line-h); }
+.notepaper h1, .notepaper h2, .notepaper h3 { margin: var(--line-h) 0 calc(var(--line-h) / 2); line-height: var(--line-h); }
+.notepaper h1 { font-size: 1.5em; }
+.notepaper h2 { font-size: 1.24em; }
+.notepaper h3 { font-size: 1.05em; }
 .notepaper ul, .notepaper ol { padding-left: 1.5rem; }
 .notepaper blockquote { padding: 0 0 0 0.9rem; border-left: 3px solid #c9c9c2; color: #3d3d3d; }
 .notepaper a { color: var(--ink); text-decoration: underline; text-decoration-color: #9a9a94; text-underline-offset: 2px; cursor: pointer; }
@@ -826,7 +853,7 @@ dialog.modal table.installrows a { display: block; font-size: 0.78rem; margin-to
 .notepaper th { background: #f4f4f0; font-weight: 600; }
 .notepaper figure { display: table; max-width: 100%; padding: 0.4rem; background: #fff; border: 1px solid #e4e4de; border-radius: 4px; cursor: default; }
 .notepaper figure img { display: block; max-width: 100%; height: auto; }
-.notepaper figcaption { padding-top: 0.25rem; font-size: 0.78rem; line-height: 1.3; color: #3d3d3d; font-style: italic; }
+.notepaper figcaption { padding-top: 0.25rem; font-size: 0.82em; line-height: 1.3; color: #3d3d3d; font-style: italic; }
 .notepaper figcaption:empty { display: none; }
 .notepaper figure.sel, .notepaper table.sel { outline: 2px solid #4a7fc1; outline-offset: 2px; }
 @media (max-width: 48rem) {
@@ -883,7 +910,9 @@ dialog.modal table.installrows a { display: block; font-size: 0.78rem; margin-to
 .notes-bar button { height: 1.7rem; }
 .notes-tabletools { padding: 0.2rem 0; }
 .viewbar .notes-bg { flex-wrap: nowrap; flex: none; }
-.viewbar .viewtabs, .viewbar .notes-export, .viewbar .notes-state { flex: none; }
+.notes-zoom { flex: none; height: 1.75rem; padding: 0 0.15rem; border: 1px solid transparent; border-radius: 5px; background: transparent; color: #3d3d3d; font: inherit; font-size: 0.78rem; cursor: pointer; }
+.notes-zoom:hover, .notes-zoom:focus-visible { border-color: #d6d6d0; background: #fff; }
+.viewbar .viewtabs, .viewbar .notes-export, .viewbar .notes-save { flex: none; }
 /* A narrow column: the tools scroll sideways instead of a second line. */
 .notes-tools { flex: 1 1 100%; min-width: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
 .notes-tools::-webkit-scrollbar { display: none; }
@@ -1010,3 +1039,4 @@ dialog.modal h3 { overflow-wrap: anywhere; }
 .selcomb { position: fixed; top: 0; z-index: 29; color: #a3a39c; pointer-events: none; overflow: visible; }
 .selcomb[hidden] { display: none; }
 @media (max-width: 48rem) { .selcomb { display: none; } }
+.status .nowrap { white-space: nowrap; }

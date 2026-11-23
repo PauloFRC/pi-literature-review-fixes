@@ -233,10 +233,50 @@ addEventListener("resize", () => {
 });
 scroller.addEventListener("scroll", () => { if (document.activeElement !== $("page")) $("page").value = String(currentPage()); });
 const step = (direction) => {
-	const index = ZOOMS.findIndex((value) => value >= state.zoom - 0.001);
-	const next = ZOOMS[Math.min(ZOOMS.length - 1, Math.max(0, (index < 0 ? ZOOMS.length - 1 : index) + direction))];
+	const next = direction > 0
+		? ZOOMS.find((value) => value > state.zoom + 0.001) ?? ZOOMS[ZOOMS.length - 1]
+		: ZOOMS.findLast((value) => value < state.zoom - 0.001) ?? ZOOMS[0];
 	rescale(() => { state.zoom = next; });
 };
+
+/** Zoom with the point under the pointer staying where it is. */
+let remarkTimer = 0;
+function zoomAt(x, y, next) {
+	if (!state.pages.length || Math.abs(next - state.zoom) < 0.001) return;
+	// The page under the pointer, else the nearest one above or below it.
+	let page = state.pages[0], best = Infinity;
+	for (const candidate of state.pages) {
+		const box = candidate.div.getBoundingClientRect();
+		const distance = y < box.top ? box.top - y : y > box.bottom ? y - box.bottom : 0;
+		if (distance < best) { best = distance; page = candidate; }
+		if (box.top > y) break;
+	}
+	const before = page.div.getBoundingClientRect();
+	const fx = (x - before.left) / before.width, fy = (y - before.top) / before.height;
+	state.zoom = next;
+	clearMarks();
+	sizePages();
+	const after = page.div.getBoundingClientRect();
+	scroller.scrollLeft += after.left + fx * after.width - x;
+	scroller.scrollTop += after.top + fy * after.height - y;
+	// The highlight comes back once the wheel rests.
+	clearTimeout(remarkTimer);
+	remarkTimer = setTimeout(() => {
+		const { page: cited, search } = hashParams();
+		if (search && state.pages[cited - 1]) markOnPage(cited, search).catch(() => {});
+	}, 250);
+}
+// Ctrl + wheel (and a touchpad pinch, which browsers send the same way)
+// zooms the PDF at the pointer instead of the whole browser page.
+addEventListener("wheel", (event) => {
+	if (!event.ctrlKey && !event.metaKey) return;
+	event.preventDefault();
+	if (!state.doc || clipJob) return;
+	const unit = event.deltaMode === 1 ? 33 : event.deltaMode === 2 ? 800 : 1;
+	const delta = Math.max(-150, Math.min(150, event.deltaY * unit));
+	const next = Math.min(ZOOMS[ZOOMS.length - 1], Math.max(ZOOMS[0], state.zoom * Math.exp(-delta / 500)));
+	zoomAt(event.clientX, event.clientY, next);
+}, { passive: false });
 $("zoom-in").addEventListener("click", () => step(1));
 $("zoom-out").addEventListener("click", () => step(-1));
 $("zoom-fit").addEventListener("click", () => rescale(() => { state.zoom = 1; state.fit = true; state.base = fitBase(); }));
@@ -247,6 +287,33 @@ $("page").addEventListener("keydown", (event) => {
 	if (page) scroller.scrollTop = page.div.offsetTop - 8;
 	$("page").blur();
 });
+
+// Pressed mouse wheel (middle button) + drag moves the pages like a hand.
+scroller.addEventListener("mousedown", (event) => { if (event.button === 1) event.preventDefault(); });
+scroller.addEventListener("pointerdown", (event) => {
+	if (event.button !== 1 || clipJob) return;
+	event.preventDefault();
+	let x = event.clientX, y = event.clientY;
+	scroller.setPointerCapture(event.pointerId);
+	document.body.classList.add("panning");
+	const move = (moved) => {
+		scroller.scrollLeft -= moved.clientX - x;
+		scroller.scrollTop -= moved.clientY - y;
+		x = moved.clientX;
+		y = moved.clientY;
+	};
+	const end = () => {
+		scroller.removeEventListener("pointermove", move);
+		scroller.removeEventListener("pointerup", end);
+		scroller.removeEventListener("pointercancel", end);
+		document.body.classList.remove("panning");
+	};
+	scroller.addEventListener("pointermove", move);
+	scroller.addEventListener("pointerup", end);
+	scroller.addEventListener("pointercancel", end);
+});
+// No paste or new tab from the middle click that ends a drag.
+scroller.addEventListener("auxclick", (event) => { if (event.button === 1) event.preventDefault(); });
 
 /* ---------------- clips and quotes for the notepad ---------------- */
 // The notepad (notes.js, in the parent page) calls window.plrViewer:

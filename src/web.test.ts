@@ -813,6 +813,26 @@ try {
 			const updated = (await (await jsonPost("/api/collections/update", { key: "@pair", name: "Only A", papers: ["a"] })).json()).collection;
 			assert.deepEqual([updated.name, updated.papers, updated.notes, updated.notebooks], ["Only A", ["a"], true, 1]);
 			assert.equal((await jsonPost("/api/collections/update", { key: "@pair", papers: [] })).status, 400);
+			// History lists: paper and collection entries, newest first; delete
+			// takes only listed names and removes only its own kind.
+			const noteList = (await (await fetch(`${ix}/api/notes/entries`, { headers: h4 })).json()).entries as Array<{ key: string; open: string | null; images: number; papers: string[] }>;
+			assert.deepEqual(noteList.map((entry) => entry.key).sort(), ["@pair", "a"]);
+			assert.equal(noteList.find((entry) => entry.key === "a")?.images, 1);
+			assert.equal(noteList.find((entry) => entry.key === "@pair")?.open, "@pair");
+			const nbList = (await (await fetch(`${ix}/api/notebook/entries`, { headers: h4 })).json()).entries as Array<{ key: string; notebooks: number; running: boolean }>;
+			assert.deepEqual(nbList.map((entry) => [entry.key, entry.notebooks, entry.running]).sort(), [["@pair", 1, false], ["a", 1, false]]);
+			assert.equal((await jsonPost("/api/notes/delete", { key: "../notebooks" })).status, 404);
+			assert.equal((await jsonPost("/api/notes/delete", { key: ".." })).status, 404);
+			assert.equal((await jsonPost("/api/notebook/delete", { key: "@nope" })).status, 404);
+			assert.equal((await (await jsonPost("/api/notes/delete", { key: "@pair" })).json()).deleted, true);
+			assert.ok(existsSync(join(collCreated.folder, "pair.py")), "the collection's notebook stays");
+			assert.equal((await (await jsonPost("/api/notebook/delete", { key: "a" })).json()).deleted, true);
+			assert.deepEqual((await (await fetch(`${ix}/api/library`, { headers: h4 })).json()).notebooks, []);
+			assert.deepEqual((await (await fetch(`${ix}/api/library`, { headers: h4 })).json()).noted, ["a"]);
+			const settingsCounts = await (await fetch(`${ix}/api/settings`, { headers: h4 })).json();
+			assert.deepEqual([settingsCounts.notes, settingsCounts.notebooks], [1, 1]);
+			assert.equal((await (await jsonPost("/api/notes/clear", {})).json()).deleted, 1);
+			assert.deepEqual((await (await fetch(`${ix}/api/library`, { headers: h4 })).json()).noted, []);
 			assert.equal((await (await jsonPost("/api/collections/delete", { key: "@pair" })).json()).ok, true);
 			assert.equal(existsSync(collCreated.folder), false);
 			assert.equal((await jsonPost("/api/collections/delete", { key: "@pair" })).status, 404);

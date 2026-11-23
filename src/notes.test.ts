@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { findNoteDir, imageType, notedBases, noteDirName, noteImagePath, readNote, saveNoteImage, writeNote } from "./notes.ts";
+import { deletePaperNote, findNoteDir, imageType, listNoteEntries, notedBases, noteDirName, noteFolderByDir, noteImagePath, readNote, saveNoteImage, writeNote } from "./notes.ts";
 
 const store = mkdtempSync(join(tmpdir(), "plr-notes-"));
 try {
@@ -42,6 +42,15 @@ try {
 	// ... but not while another live paper still holds the old base.
 	const twin = { base: "copy", doi: paper.doi };
 	assert.equal(findNoteDir(store, twin, new Set(["Blanch et al 2026", "copy"])), null);
+
+	// History list: folder, paper, image count; delete only listed folders.
+	const listed = listNoteEntries(store);
+	assert.deepEqual(listed.map((entry) => [entry.dir, entry.paper, entry.images]), [["Blanch et al 2026", "Blanch et al 2026", 3]]);
+	assert.equal(noteFolderByDir(store, ".."), null);
+	assert.equal(noteFolderByDir(store, "../notes"), null);
+	assert.equal(deletePaperNote(store, "nope"), false);
+	assert.equal(deletePaperNote(store, "Blanch et al 2026"), true);
+	assert.deepEqual(listNoteEntries(store), []);
 
 	// Unsafe base names get a cleaned folder name plus a hash.
 	assert.equal(noteDirName("plain name (2024)"), "plain name (2024)");

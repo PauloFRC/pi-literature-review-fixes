@@ -232,10 +232,10 @@ if (process.argv[2] === "web") {
 			usage();
 		}
 	}
-	const { startWebServer } = await import("./web/server.ts");
+	const { startWebServer, DEFAULT_WEB_PORT } = await import("./web/server.ts");
 	const { endpointProvider } = await import("./provider.ts");
 	const { openBrowser } = await import("./web/open.ts");
-	const server = await startWebServer({ port, provider: endpointProvider(), backgroundIndex: true, onStop: () => process.exit(0) });
+	const server = await startWebServer({ port, preferPort: DEFAULT_WEB_PORT, provider: endpointProvider(), backgroundIndex: true, onStop: () => process.exit(0) });
 	warn(`web interface: ${server.url}`);
 	warn(`data folder:   ${server.root}`);
 	warn("Ctrl+C stops the server");

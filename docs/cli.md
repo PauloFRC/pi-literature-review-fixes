@@ -85,7 +85,7 @@ npx pi-literature-review web [--port N] [--no-open] [--root DIR]
 
 | Flag | Meaning |
 |---|---|
-| `--port N` | Port on 127.0.0.1. Default: a free port. |
+| `--port N` | Port on 127.0.0.1. Default: 37619, or a free port when it is taken. |
 | `--no-open` | Do not open the browser; the address is printed to stderr |
 | `--root DIR` | Store folder for this run (sets `PI_LITERATURE_REVIEW_HOME`) |
 

@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-	agentsMarkdown, chosenPackages, ensureNotebookDir, findNotebookDir, HEAD_MARK, headMarkdown, isNotebookName, listNotebooks, marimoConfig,
+	agentsMarkdown, chosenPackages, deleteNotebookFolder, ensureNotebookDir, listNotebookEntries, notebookFolderByDir, findNotebookDir, HEAD_MARK, headMarkdown, isNotebookName, listNotebooks, marimoConfig,
 	methodsSystemText, nextNotebookName, withHeadCell, notebookBases, notebookFolderBase, notebookStem, readLlmContext, setupNames, starterNotebook, writeLlmContext,
 } from "./notebook.ts";
 
@@ -44,6 +44,10 @@ try {
 	assert.deepEqual(listNotebooks(folder).map((file) => file.name), ["vos_2019.py"]);
 	assert.equal(nextNotebookName(folder, "vos_2019"), "vos_2019_2.py");
 	assert.deepEqual(notebookBases(store), [paper.base]);
+	assert.deepEqual(listNotebookEntries(store).map((entry) => [entry.dir, entry.paper, entry.files]), [[paper.base, paper.base, ["vos_2019.py"]]]);
+	assert.equal(notebookFolderByDir(store, ".."), null);
+	assert.equal(notebookFolderByDir(store, "a/b"), null);
+	assert.equal(notebookFolderByDir(store, paper.base), folder);
 
 	// The chat's method sections: saved per folder, appended by the relay.
 	assert.equal(readLlmContext(folder), null);
@@ -96,6 +100,11 @@ try {
 	assert.equal(findNotebookDir(store, renamed, new Set([renamed.base])), "Vos et al 2019");
 	assert.ok(existsSync(join(store, "notebooks", "Vos et al 2019", "vos_2019.py")));
 	assert.match(readFileSync(join(store, "notebooks", "Vos et al 2019", ".paper.json"), "utf8"), /"paper": "Vos et al 2019"/);
+	// Deleting a notebook folder removes it with everything in it.
+	const gone = ensureNotebookDir(store, { base: "to delete" });
+	assert.equal(deleteNotebookFolder(gone), true);
+	assert.equal(existsSync(gone), false);
+	assert.equal(deleteNotebookFolder(gone), false);
 } finally {
 	rmSync(store, { recursive: true, force: true });
 }

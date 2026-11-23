@@ -12,7 +12,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { collectionDir, collectionKey, type Collection, isCollectionKey } from "./collections.ts";
 import { type Block, blocksToHtml, escapeHtml, type NoteBackground, NOTE_BACKGROUNDS, noteToMarkdown, parseNote } from "./notemd.ts";
@@ -201,6 +201,74 @@ export function notedBases(store: string): string[] {
 	return out;
 }
 
+/** A paper note as the History lists it. */
+export interface NoteEntry {
+	/** Folder name below notes/. */
+	dir: string;
+	/** Base, DOI and title from the note's front matter. */
+	paper: string;
+	doi: string;
+	title: string;
+	/** Last change of notes.md (ISO). */
+	updated: string;
+	images: number;
+}
+
+/** Number of note images in a note folder. */
+export function noteImageCount(folder: string): number {
+	try {
+		return readdirSync(join(folder, NOTE_IMAGE_DIR)).filter((name) => NOTE_IMAGE_NAME.test(name)).length;
+	} catch {
+		return 0;
+	}
+}
+
+/** Every paper note, newest first. */
+export function listNoteEntries(store: string): NoteEntry[] {
+	const root = notesRoot(store);
+	if (!existsSync(root)) return [];
+	const out: Array<NoteEntry & { time: number }> = [];
+	for (const entry of readdirSync(root, { withFileTypes: true })) {
+		if (!entry.isDirectory()) continue;
+		const folder = join(root, entry.name);
+		let time: number;
+		try {
+			time = statSync(join(folder, NOTES_FILE)).mtimeMs;
+		} catch {
+			continue;
+		}
+		const meta = readMeta(folder);
+		out.push({ dir: entry.name, paper: meta.paper ?? "", doi: meta.doi ?? "", title: meta.title ?? "", updated: new Date(time).toISOString(), images: noteImageCount(folder), time });
+	}
+	return out.sort((a, b) => b.time - a.time).map(({ time: _time, ...entry }) => entry);
+}
+
+/** The folder of a paper note by its folder name, or null unless the name
+ * is one of the folders in notes/ (no paths, nothing outside). */
+export function noteFolderByDir(store: string, dir: string): string | null {
+	const root = notesRoot(store);
+	if (!dir || dir === "." || dir === ".." || /[\\/]/.test(dir) || !existsSync(root)) return null;
+	const found = readdirSync(root, { withFileTypes: true }).some((entry) => entry.isDirectory() && entry.name === dir);
+	return found ? join(root, dir) : null;
+}
+
+/** Delete a note in a folder: notes.md and its images. The folder itself
+ * goes too when nothing else is left in it. False when there was no note. */
+export function deleteNoteIn(folder: string): boolean {
+	if (!existsSync(join(folder, NOTES_FILE))) return false;
+	rmSync(join(folder, NOTES_FILE), { force: true });
+	rmSync(join(folder, NOTE_IMAGE_DIR), { recursive: true, force: true });
+	return true;
+}
+
+/** Delete a paper note by its folder name (the whole folder). */
+export function deletePaperNote(store: string, dir: string): boolean {
+	const folder = noteFolderByDir(store, dir);
+	if (!folder) return false;
+	rmSync(folder, { recursive: true, force: true });
+	return true;
+}
+
 /** Absolute path of a note image, or null when the names are not ones
  * this module writes (no path tricks). */
 export function noteImagePath(store: string, dir: string, name: string): string | null {
@@ -266,6 +334,7 @@ header h1.paper { font-size: 1.3rem; margin: 0.2rem 0 0.3rem; }
 header .meta { font-size: 0.85rem; color: #6b6b6b; }
 a { color: #1c1c1c; }
 h1 { font-size: 1.45rem; } h2 { font-size: 1.2rem; } h3 { font-size: 1.02rem; }
+main > p { margin: 0; }
 p[data-indent="1"] { padding-left: 2rem; } p[data-indent="2"] { padding-left: 4rem; } p[data-indent="3"] { padding-left: 6rem; }
 blockquote { margin: 1rem 0; padding-left: 0.9rem; border-left: 3px solid #c9c9c2; color: #3d3d3d; }
 code { font-family: "DejaVu Sans Mono", Consolas, monospace; font-size: 0.88em; background: #f1f1ec; padding: 0 0.2em; }
