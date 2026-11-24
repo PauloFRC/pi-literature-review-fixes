@@ -199,6 +199,9 @@ function makeRound(question: string, session: string | null = null): Round {
 		return true;
 	});
 	assert.throws(() => selectPaper(library.matched, "  "), /no paper selected/);
+	// A file "x .pdf" has a base ending in a space: found by its own name.
+	const spaced = [{ ...library.matched[0], base: "x " }];
+	assert.equal(selectPaper(spaced, "x ").base, "x ");
 	// A file saved as "x.pdf.pdf" has the base "x.pdf": the name as given wins.
 	const doubled = [{ file: "/p/x.pdf.pdf", base: "x.pdf", key: "file:x.pdf", entry: { title: "", pdf_url: "", doi: "", arxiv_id: "", authors: [], year: null } }];
 	assert.equal(selectPaper(doubled, "x.pdf").base, "x.pdf");

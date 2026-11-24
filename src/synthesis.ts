@@ -606,8 +606,9 @@ export function selectPaper(matched: LibraryPaper[], wanted: string): LibraryPap
 	if (!base) {
 		throw new Error(`no paper selected -- pass the PDF filename (papers in the library: ${availablePapers(matched)})`);
 	}
-	// A base may itself end in ".pdf" (file "x.pdf.pdf"): the name as given wins.
-	const asGiven = matched.find((paper) => paper.base === raw);
+	// A base may itself end in ".pdf" (file "x.pdf.pdf") or in a space
+	// (file "x .pdf"): the name as given wins.
+	const asGiven = matched.find((paper) => paper.base === wanted) ?? matched.find((paper) => paper.base === raw);
 	if (asGiven) return asGiven;
 	const exact = matched.find((paper) => paper.base === base);
 	if (exact) return exact;

@@ -354,7 +354,7 @@ function job(kind: JobInfo["kind"], id: string, state: JobInfo["state"] = "runni
 	// A question runs a chat job; the answer lands as an answer message.
 	out = step(state, { kind: "answer", text: "Which sensors are used?" });
 	state = out.state;
-	assert.deepEqual(out.effects, [{ kind: "startChat", question: "Which sensors are used?", papers: "library" }]);
+	assert.deepEqual(out.effects, [{ kind: "startChat", question: "Which sensors are used?", papers: "library", source: "paper" }]);
 	out = step(state, { kind: "jobStarted", job: job("chat", "chat-3") });
 	state = out.state;
 	assert.equal(state.step, "answering");
@@ -1005,8 +1005,45 @@ console.log("dialog add-on tests ok");
 	failed = step(failed.state, { kind: "jobStarted", job: job("chat", "chat-10") }, ctx);
 	failed = step(failed.state, { kind: "job", job: job("chat", "chat-10", "failed", "no answer text") }, ctx);
 	assert.equal(failed.state.step, "ask");
-	assert.match(last(failed.state).text ?? "", /^Failed: no answer text/);
-	assert.equal(last(failed.state).chips, undefined);
+	// The question's own line carries the reason; no text is added.
+	assert.equal(last(failed.state).role, "working");
+	assert.equal(last(failed.state).jobState, "failed");
+	assert.equal(last(failed.state).jobError, "no answer text");
+	assert.equal(last(failed.state).source, "paper");
+	assert.equal(failed.state.answers.pendingSource, undefined);
+
+	// Where a question is answered from: the paper by default; the rest of
+	// the library, the model's memory or the web when chosen.
+	let beyond = step(state, { kind: "answer", text: "why TOA?", source: "memory" }, ctx);
+	assert.deepEqual(beyond.effects, [{ kind: "startChat", question: "why TOA?", papers: state.answers.scope, source: "memory" }]);
+	assert.equal(beyond.state.answers.askSource, "memory");
+	assert.equal(beyond.state.pending, "asking the model");
+	// Only questions answered from the chat's own papers go into its report.
+	assert.deepEqual(beyond.state.answers.questions, state.answers.questions);
+	beyond = step(beyond.state, { kind: "jobStarted", job: job("chat", "chat-11") }, ctx);
+	assert.equal(last(beyond.state).source, "memory");
+	const free = { kind: "memory" as const, question: "why TOA?", prose: "Likely availability.", model: "m", generated: "2026-11-24T10:00:00.000Z" };
+	beyond = step(beyond.state, { kind: "job", job: { ...job("chat", "chat-11", "done"), started: "2026-11-24T10:00:00.000Z", finished: "2026-11-24T10:00:06.400Z" }, free }, ctx);
+	assert.equal(beyond.state.step, "ask");
+	assert.equal(last(beyond.state).role, "free");
+	assert.equal(last(beyond.state).source, "memory");
+	assert.equal(last(beyond.state).took, 6);
+	assert.equal(last(beyond.state).job, "chat-11");
+	assert.deepEqual(last(beyond.state).free, free);
+	// The next question keeps the chosen source; "ask again" does not move it.
+	assert.equal(step(beyond.state, { kind: "answer", text: "and Otsu?" }, ctx).effects[0]?.kind === "startChat" && (step(beyond.state, { kind: "answer", text: "and Otsu?" }, ctx).effects[0] as { source: string }).source, "memory");
+	const again = step(beyond.state, { kind: "answer", text: "why TOA?", source: "web", again: true }, ctx);
+	assert.equal((again.effects[0] as { source: string }).source, "web");
+	assert.equal(again.state.answers.askSource, "memory");
+	// An answer from the rest of the library is an answer message with its source.
+	let lib = step(state, { kind: "answer", text: "why TOA?", source: "library" }, ctx);
+	lib = step(lib.state, { kind: "jobStarted", job: job("chat", "chat-12") }, ctx);
+	const libAnswer = { question: "why TOA?", prose: "Because [1].", grounded: true, sites: [], references: [], papers: [], chunks: [], scope: ["other"] } as never;
+	lib = step(lib.state, { kind: "job", job: job("chat", "chat-12", "done"), answer: { answer: libAnswer, hrefs: [], pdfUrls: {} }, searched: 96 }, ctx);
+	assert.equal(last(lib.state).role, "answer");
+	assert.equal(last(lib.state).source, "library");
+	assert.equal(last(lib.state).searched, 96);
+	assert.deepEqual(lib.state.answers.questions, state.answers.questions);
 	console.log("dialog paper-chat tests ok");
 }
 
@@ -1030,11 +1067,11 @@ console.log("dialog add-on tests ok");
 	// A folder scope: the question runs over exactly its papers; unknown
 	// basenames are dropped.
 	let out = step(state, { kind: "answer", text: "Which sensors?", chat: { scope: ["2016_Legleiter", "9999_Unknown"], scopeLabel: "Rivers" } }, ctx);
-	assert.deepEqual(out.effects, [{ kind: "startChat", question: "Which sensors?", papers: ["2016_Legleiter"] }]);
+	assert.deepEqual(out.effects, [{ kind: "startChat", question: "Which sensors?", papers: ["2016_Legleiter"], source: "paper" }]);
 	assert.equal(out.state.answers.scopeLabel, "Rivers");
 	// Nothing known left: the whole library.
 	out = step(state, { kind: "answer", text: "Which sensors?", chat: { scope: ["9999_Unknown"] } }, ctx);
-	assert.deepEqual(out.effects, [{ kind: "startChat", question: "Which sensors?", papers: "library" }]);
+	assert.deepEqual(out.effects, [{ kind: "startChat", question: "Which sensors?", papers: "library", source: "paper" }]);
 
 	// The chat's ONE report: nothing asked and nothing ticked -> a note, no job.
 	out = step(state, { kind: "answer", text: "", chat: { scope: "library", build: { summary: false, synthesis: false } } }, ctx);
@@ -1077,7 +1114,7 @@ console.log("dialog add-on tests ok");
 	// A question sent with a selected report: the answer first, then the
 	// report starts on its own and holds the new question.
 	let qa = step(rs, { kind: "answer", text: "Which methods?", chat: { scope: "library", build: { summary: true, synthesis: false } } }, ctx);
-	assert.deepEqual(qa.effects, [{ kind: "startChat", question: "Which methods?", papers: "library" }]);
+	assert.deepEqual(qa.effects, [{ kind: "startChat", question: "Which methods?", papers: "library", source: "paper" }]);
 	qa = step(qa.state, { kind: "jobStarted", job: job("chat", "chat-2") }, ctx);
 	qa = step(qa.state, { kind: "job", job: job("chat", "chat-2", "done"), answer: { answer: { ...chatAnswer, question: "Which methods?" }, hrefs: [], pdfUrls: {} } }, ctx);
 	assert.equal(qa.effects.length, 1);

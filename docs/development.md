@@ -324,6 +324,7 @@ Adapter and engine of a stage share their basename.
 | `src/web/server.ts` | node:http server: access checks, static page, `/files` and `/pdf`, all API routes, SSE, dialog effects |
 | `src/web/dialog.ts` | chat dialog as a pure state machine: fixed question order and wording, chips, free-text parsers, `reduce(state, event, ctx)` returning state and effects |
 | `src/web/help.ts` | question channel: fixed help text per step, navigation intents and chips, small-talk check |
+| `src/web/beyond.ts` | answers from beyond the chat's papers: prompts and code gates for the model's memory (identifiers removed, publication mentions listed) and the web (search request, links only from the engine's results) |
 | `src/web/examples.ts` | model-worded example questions for the paper chat, checked by fixed rules |
 | `src/web/keywords.ts` | author keywords from a paper's first pages, for the example questions |
 | `src/web/results.ts` | result cards of a run and the list filters applied for a report; no model |

@@ -85,6 +85,11 @@ import { type BlockMode, blockCachePath, blockCacheSize, cachedBlocks, clearBloc
 import { clearConversationsIn, conversationFiles, deleteConversationIn, historyDir, listConversations, listConversationsIn, loadConversationIn, newConversationId, saveConversationAt, type StoredConversation } from "./history.ts";
 import { candidatesFromRecords, type CandidateRecord } from "../pick.ts";
 import { parseSocialReply, SOCIAL_SYSTEM, socialCandidate, STEP_ACCEPTS } from "./help.ts";
+import {
+	fallbackWebQuery, type FreeAnswer, gateMemoryAnswer, gateWebAnswer, isAskSource, libraryQuestion, MEMORY_RETRY, MEMORY_SYSTEM, memoryPrompt, parseWebQuery,
+	WEB_ANSWER_SYSTEM, WEB_QUERY_SYSTEM, webAnswerPrompt, webQueryPrompt,
+} from "./beyond.ts";
+import { webEngine, webSearch } from "../sources/websearch.ts";
 import { describeFilters, prismaSvgFor, renderHtml, searchLabel, renderPaperChatReportHtml, renderSynthReportHtml, webPdfHref } from "../render.ts";
 import { keyRequirement, runSearch, SEARCHERS, type SearchOptions, type SearchPayload } from "../search.ts";
 import { MAX_SEEDS } from "../snowball.ts";
@@ -895,7 +900,40 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 		if (papers !== "library" && !papers.length) throw new HttpError(400, "choose a document scope");
 		const language = typeof body.language === "string" && body.language.trim() ? body.language.trim() : undefined;
 		const session = typeof body.session === "string" && body.session ? body.session : chatSession;
+		const source = isAskSource(body.source) ? body.source : "paper";
+		if (source === "memory" || source === "web") return startFreeJob(source, question, papers, session);
+		if (source === "library" && papers === "library") throw new HttpError(400, "this chat already asks the whole library");
 		return startJob("chat", `question: ${question.slice(0, 60)}`, async ({ signal, log }) => {
+			if (source === "library" && papers !== "library") {
+				// The rest of the library: every indexed paper that is none of
+				// the chat's papers (a second PDF of one of them counts as it).
+				const entries = listLibrary(root, cwd, deps.matchLibrary(root)).papers;
+				const own = entries.filter((entry) => papers.includes(entry.base));
+				const ownIds = new Set(own.flatMap((entry) => [entry.doi && `doi:${entry.doi.toLowerCase()}`, entry.arxiv_id && `arxiv:${entry.arxiv_id.toLowerCase()}`].filter(Boolean) as string[]));
+				const same = (entry: (typeof entries)[number]): boolean => papers.includes(entry.base)
+					|| Boolean(entry.doi && ownIds.has(`doi:${entry.doi.toLowerCase()}`)) || Boolean(entry.arxiv_id && ownIds.has(`arxiv:${entry.arxiv_id.toLowerCase()}`));
+				const others = entries.filter((entry) => entry.index && !same(entry)).map((entry) => entry.base);
+				if (!others.length) throw new Error("no other indexed paper in your library");
+				log(`searching ${others.length} papers`);
+				await requireEmbedding(signal);
+				const wiring = provider.wiring();
+				// "Why do they use ..." names no topic: the titles of the chat's
+				// papers go along, so the search finds passages on their subject.
+				const asked = libraryQuestion(question, own.map((entry) => entry.title).filter(Boolean));
+				const round = await deps.runRound({ question: asked, papers: others, session, language, root, model: wiring.explainModel, onWarn: log, signal }, { backend: wiring.backend });
+				const answer = { ...round, question };
+				const pathByKey = new Map(answer.papers.map((paper) => [paper.key, paper.pdf_path]));
+				return {
+					session,
+					answer,
+					searched: others.length,
+					hrefs: answer.sites.map((site) => {
+						const path = pathByKey.get(site.paper_key);
+						return path ? pdfHref(path, site.page, site.snippet) : null;
+					}),
+					pdfUrls: Object.fromEntries(answer.papers.map((paper) => [paper.key, pdfHref(paper.pdf_path)])),
+				};
+			}
 			// A short message without a question mark may be small talk: one
 			// short model check first. Any doubt, failure or timeout looks the
 			// message up in the papers as usual.
@@ -924,6 +962,64 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 				}),
 				pdfUrls: Object.fromEntries(answer.papers.map((paper) => [paper.key, pdfHref(paper.pdf_path)])),
 			};
+		});
+	};
+
+	/** A question answered without passages of the library: from the
+	 * model's memory, or from the hits of the user's own search engine.
+	 * The model's text passes the gates of beyond.ts; a link is always the
+	 * address of a hit. */
+	const startFreeJob = (kind: "memory" | "web", question: string, papers: string[] | "library", session: string): JobInfo => {
+		if (kind === "web" && !webEngine()) throw new HttpError(400, "no web search engine is set up (Settings: SearXNG address or Exa key)");
+		return startJob("chat", `question: ${question.slice(0, 60)}`, async ({ signal, log }) => {
+			if (!provider.hasModel()) throw new Error("no model is set up");
+			// What the chat is about, from the papers' records.
+			const entries = papers === "library" ? [] : listLibrary(root, cwd, deps.matchLibrary(root)).papers.filter((entry) => papers.includes(entry.base));
+			const labels = [...new Set(entries.map((entry) => paperLabel(entry)))];
+			const model = provider.status().model ?? "";
+			const base = { question, model, generated: new Date().toISOString() };
+			// A reply that cannot be read is asked for once more.
+			const write = async (call: { system: string; user: string; temperature: number }): Promise<string> => {
+				try {
+					return await provider.generate({ ...call, maxTokens: 2500, signal });
+				} catch (error) {
+					if (signal.aborted) throw error;
+					log(`asking the model again (${errorMessage(error)})`);
+					return provider.generate({ ...call, maxTokens: 2500, signal });
+				}
+			};
+			if (kind === "memory") {
+				log("writing the answer");
+				const user = memoryPrompt(question, labels);
+				let gated = gateMemoryAnswer(await write({ system: MEMORY_SYSTEM, user, temperature: 0.3 }));
+				if (gated && (gated.mentions.length || gated.removed)) {
+					log("the answer named publications; asking once more without them");
+					const again = gateMemoryAnswer(await write({ system: MEMORY_SYSTEM, user: user + MEMORY_RETRY, temperature: 0.3 }));
+					if (again && again.mentions.length <= gated.mentions.length) gated = again;
+				}
+				if (!gated) throw new Error("the model returned no answer");
+				const free: FreeAnswer = { kind, ...base, prose: gated.prose, ...(gated.mentions.length ? { mentions: gated.mentions } : {}) };
+				return { session, free };
+			}
+			log("asking your search engine");
+			let query = "";
+			try {
+				query = parseWebQuery(await provider.generate({ system: WEB_QUERY_SYSTEM, user: webQueryPrompt(question, labels), maxTokens: 400, temperature: 0, noThinking: true, signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) })) ?? "";
+			} catch (error) {
+				if (signal.aborted) throw error;
+			}
+			if (!query) query = fallbackWebQuery(question, labels);
+			if (!query) throw new Error("the question holds no words to search for");
+			log(`search request: ${query}`);
+			const found = await webSearch(query, signal);
+			const hits = found.hits.filter((hit) => hit.text.trim() || hit.title.trim());
+			if (!hits.length) throw new Error(`your search engine found nothing for: ${query}`);
+			log(`reading ${hits.length} results`);
+			log("writing the answer");
+			const gated = gateWebAnswer(await write({ system: WEB_ANSWER_SYSTEM, user: webAnswerPrompt(question, hits), temperature: 0.2 }), hits);
+			if (!gated) throw new Error("the model returned no answer");
+			const free: FreeAnswer = { kind, ...base, prose: gated.prose, links: gated.links, hits: hits.length, engine: found.engine, query };
+			return { session, free };
 		});
 	};
 
@@ -1271,7 +1367,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 		switch (job.kind) {
 			case "search": return { kind: "job", job, search: r.outcome as SearchOutcome | undefined };
 			case "selection": return { kind: "job", job, download: r.summary as DownloadOutcome | undefined };
-			case "chat": return { kind: "job", job, answer: r.answer ? { answer: r.answer, hrefs: r.hrefs, pdfUrls: r.pdfUrls } as AnswerView : undefined, ...(typeof r.reply === "string" ? { reply: r.reply } : {}) };
+			case "chat": return { kind: "job", job, answer: r.answer ? { answer: r.answer, hrefs: r.hrefs, pdfUrls: r.pdfUrls } as AnswerView : undefined, ...(r.free ? { free: r.free as FreeAnswer } : {}), ...(typeof r.searched === "number" ? { searched: r.searched } : {}), ...(typeof r.reply === "string" ? { reply: r.reply } : {}) };
 			case "report": return { kind: "job", job, report: typeof r.name === "string" ? { name: r.name, htmlUrl: String(r.htmlUrl), grounded: Boolean(r.grounded), units: Number(r.units ?? 0) } as ReportOutcome : undefined };
 			default: return { kind: "job", job };
 		}
@@ -1346,7 +1442,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 					started(startSelectionJob({ identifiers: effect.identifiers, confirmed: true, mailto: effect.mailto, saveMailto: effect.saveMailto, withoutUnpaywall: effect.withoutUnpaywall, folder: effect.folder }));
 					return;
 				case "startChat":
-					started(startChatJob({ question: effect.question, papers: effect.papers, session: sessionOf() }));
+					started(startChatJob({ question: effect.question, papers: effect.papers, source: effect.source, session: sessionOf() }));
 					return;
 				case "startReport":
 					markComputed();
@@ -1456,6 +1552,8 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 		return {
 			...(options.demo ? { demo: true } : {}),
 			...(options.chatReplay ? { replay: options.chatReplay } : {}),
+			/** The user's web search engine ("searxng" | "exa"), or null. */
+			webSearch: webEngine(),
 			root,
 			cwd,
 			url: `http://127.0.0.1:${port}/`,
@@ -2658,6 +2756,8 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 				blocks: strings(body.blocks),
 				toggles: strings(body.toggles),
 				ask: body.ask === true,
+				...(isAskSource(body.source) ? { source: body.source } : {}),
+				...(body.again === true ? { again: true } : {}),
 				...(typeof body.code === "boolean" ? { code: body.code } : {}),
 				...(typeof body.synonyms === "boolean" ? { synonyms: body.synonyms } : {}),
 				...(typeof body.period === "string" && ["5y", "10y", "20y", "all"].includes(body.period) ? { period: body.period as PeriodPreset } : {}),

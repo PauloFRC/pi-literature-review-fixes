@@ -1051,3 +1051,70 @@ dialog.modal h3 { overflow-wrap: anywhere; }
 .selcomb[hidden] { display: none; }
 @media (max-width: 48rem) { .selcomb { display: none; } }
 .status .nowrap { white-space: nowrap; }
+
+/* Chat answers: one block per answer, its head line in the colour of its
+   source (the chat's papers, the rest of the library, the model's memory,
+   the web). The four colours live here and nowhere else. */
+:root { --src-paper: #8f8f88; --src-library: #2f8f6b; --src-memory: #a07c22; --src-web: #3d5a80; }
+.src-paper { --c: var(--src-paper); }
+.src-library { --c: var(--src-library); }
+.src-memory { --c: var(--src-memory); }
+.src-web { --c: var(--src-web); }
+.ans { padding: 0.1rem 0; }
+.ans.failed { --c: var(--red); }
+/* The head line: icon and title in the source's colour, then the status
+   in grey; it is the job's log switch too. */
+.ans .working { width: auto; max-width: none; border-radius: 0; background: none; color: inherit; }
+.ans .working summary { padding: 0; min-height: 0; gap: 0.4rem; color: var(--c); font-size: 0.76rem; margin-bottom: 0.35rem; }
+.ans .working[open] { background: none; color: inherit; }
+.ans .working[open] summary { color: var(--c); }
+.ans .working[open] summary button { color: var(--muted); border-color: var(--line); }
+.ans .working[open] pre { background: #1f2326; color: #d7dbd2; border-radius: 6px; padding: 0.5rem 0.7rem; margin: 0 0 0.5rem; }
+.ans .aico { position: relative; display: inline-flex; flex: none; }
+.ans .aico svg { width: 0.95rem; height: 0.95rem; }
+.ans .attl { font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; white-space: nowrap; }
+.ans .afacts, .ans .working summary .wstatus { color: var(--muted); font-size: 0.8rem; font-weight: 400; margin-left: 0.25rem; }
+.ans .afacts { white-space: nowrap; }
+.ans.failed .working summary .wstatus { color: var(--red); white-space: normal; overflow: visible; }
+.ans.failed .working summary { align-items: baseline; }
+/* While the answer is made a ring turns around the icon. */
+.ans.loading .working summary { padding: 0.3rem 0; margin-bottom: 0; }
+.ans.loading .aico { margin: 0 0.35rem 0 0.3rem; }
+.ans.loading .aico::after { content: ""; position: absolute; inset: -5px; border: 1.5px solid transparent; border-top-color: var(--c); border-right-color: var(--c); border-radius: 50%; animation: askturn 0.9s linear infinite; }
+.ans.loading .aico svg { animation: askbreathe 1.2s ease-in-out infinite; }
+@keyframes askturn { to { transform: rotate(360deg); } }
+@keyframes askbreathe { 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .ans.loading .aico::after, .ans.loading .aico svg { animation: none; } }
+/* Web answers: the pages behind W1, W2 ...; memory answers: publications
+   the model named from memory are marked, never linked. */
+.answer .prose a.cite.web { background: #e3eaf2; color: var(--src-web); }
+.answer .prose a.cite.web:hover { background: var(--src-web); color: #fff; }
+.answer .websrcs { margin: 0.5rem 0 0; padding: 0; list-style: none; font-size: 0.82rem; }
+.answer .websrcs li { margin: 0.15rem 0; }
+.answer .websrcs .n { display: inline-block; min-width: 1.9rem; font-weight: 600; }
+.answer .websrcs a { color: var(--ink); text-decoration: none; }
+.answer .websrcs a:hover { text-decoration: underline; }
+.answer .websrcs .host { color: var(--muted); }
+.answer .memref { border-bottom: 1px dotted var(--src-memory); cursor: help; }
+/* "Ask again with": only while the pointer is over the answer. */
+.ans .again { margin-top: 0.4rem; visibility: hidden; }
+.msg:hover .ans .again, .ans .again:has(.open) { visibility: visible; }
+@media (hover: none) { .ans .again { visibility: visible; } }
+.again-btn { display: inline-flex; align-items: center; gap: 0.35rem; border: 1px solid #d0d0ca; background: #fff; border-radius: 999px; padding: 0.15rem 0.65rem; font-size: 0.78rem; color: var(--muted); }
+.again-btn svg { width: 0.9rem; height: 0.9rem; }
+.again-btn:hover, .again-btn.open { background: var(--accent-soft); color: var(--ink); }
+/* The source button under the box and the list it opens. */
+.askfrom { display: inline-flex; align-items: center; gap: 0.35rem; border: 1px solid var(--c); background: #fff; border-radius: 999px; padding: 0.14rem 0.7rem; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; color: var(--c); }
+.askfrom.src-paper { border-color: #d6d6d0; color: #77776f; }
+.askfrom svg { width: 0.9rem; height: 0.9rem; flex: none; }
+.askfrom:hover, .askfrom.open { background: var(--accent-soft); }
+.askmenu { position: fixed; z-index: 70; width: min(21rem, calc(100vw - 16px)); padding: 0.3rem; background: #fff; border: 1px solid #cfcfc8; border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12); }
+.askmenu button { display: flex; align-items: flex-start; gap: 0.6rem; width: 100%; border: 0; background: transparent; text-align: left; padding: 0.45rem 0.6rem; border-radius: 5px; }
+.askmenu button:hover, .askmenu button.on { background: #f1f1ec; }
+.askmenu button svg { width: 0.95rem; height: 0.95rem; flex: none; margin-top: 0.12rem; color: var(--c); }
+.askmenu button.src-paper { --c: #77776f; }
+.askmenu .t { display: block; font-size: 0.76rem; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; color: var(--c); }
+.askmenu .s { display: block; font-size: 0.78rem; color: var(--muted); }
+.askmenu button.off { opacity: 0.5; }
+/* The question of a paper chat: a flat, nearly square bubble. */
+.msg.user:not(.request) .bubble { border-radius: 4px; background: #f1f1ec; padding: 0.45rem 0.8rem; }

@@ -255,12 +255,32 @@ A PDF the library already holds byte for byte is not copied again: the library o
 - A short message (8 words or fewer, no "?", no question opening, no joining word) first gets a model check (20 s cap). Small talk gets a short reply without lookup; anything else, a failure or a timeout is looked up as usual.
 - Example questions in the placeholder come from the chosen papers' names and author keywords (`src/web/keywords.ts`), then are reworded once by the model (`POST /api/chat/examples`, no thinking, 6 s cap, code gate in `src/web/examples.ts`). Placeholder only; never part of an answer.
 
+### Answer sources
+
+A question is answered from one of four sources. The button under the input box chooses it for the next questions; a new chat starts with the chat's own papers.
+
+| Title | Content comes from | How to check it |
+|---|---|---|
+| From this paper / From these n papers | passages of the chat's PDFs | marks open the page in the PDF |
+| From your library | passages of every other indexed PDF | marks (A1, B2) open paper and page |
+| From model memory | the model's memory, no passages | nothing to open |
+| From the web | results of your own search engine | links W1, W2 and the list below the answer |
+
+- Every answer starts with a head line in its source's colour that names the source; behind it stands, in grey, the running step, then what the answer used and the seconds it took. A failure turns the line red and names the reason. A click on the head line opens the job's log.
+- **Ask again with** appears while the pointer is over an answer and puts the same question to another source. It does not move the button under the box.
+- From your library: the chat's own papers are left out, a second PDF of one of them too. Only indexed PDFs are searched. The titles of the chat's papers (at most three) go along with the question, so "why do they use ..." carries its subject. A mark opens the cited paper in the panel.
+- From model memory: one model call with the question and the papers' title, authors and year from their records. DOIs and web addresses in the reply are removed. A reply that names publications ("Vos et al. (2019)") is asked for once more without them; mentions that remain are underlined with the note "named from the model's memory".
+- From the web: needs a SearXNG address or an Exa key (Settings); without one the row is greyed and opens the Settings. The model words one search request (code checks its form; else the question's own words and the title are used), the engine returns up to 10 results, the model answers from their excerpts only. A link is always the address of a result, never text of the model. The question text leaves the machine.
+- Only answers from the chat's own papers go into its report.
+- A chat over the whole library offers no "From your library" row (it is the first source there).
+- The live demo has no source button.
+
 ### One-PDF chat
 
 Opened from a library paper or by dropping one PDF.
 
 - The question names the paper from its metadata.
-- No buttons under questions or answers; marks are plain [n].
+- No buttons under questions or answers; marks are plain [n] (answers from the rest of the library carry letters).
 - A fresh answer moves the open PDF to the first cited passage.
 - Reopening it from History opens its PDF again.
 

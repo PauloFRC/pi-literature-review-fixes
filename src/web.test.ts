@@ -871,6 +871,22 @@ try {
 			await ixServer.close();
 		}
 	}
+	// Beyond the chat's papers: no search engine is set up here, so the web
+	// is refused; the model's memory answers without passages or embeddings.
+	assert.equal((await (await fetch(`${base}/api/state`, { headers: auth })).json()).webSearch, null);
+	const post = (body: unknown) => fetch(`${base}/api/chat`, { method: "POST", headers: { authorization: "Bearer t0ken", "content-type": "application/json" }, body: JSON.stringify(body) });
+	assert.equal((await post({ question: "why?", papers: "library", source: "web" })).status, 400);
+	assert.equal((await post({ question: "why?", papers: "library", source: "library" })).status, 400);
+	const memoryJob = (await (await post({ question: "why TOA?", papers: "library", source: "memory" })).json()).job;
+	let free: { kind: string; question: string; prose: string } | undefined;
+	for (let i = 0; i < 100 && !free; i += 1) {
+		const list = await (await fetch(`${base}/api/jobs`, { headers: auth })).json();
+		const done = list.history.find((entry: { id: string }) => entry.id === memoryJob.id);
+		if (done) { assert.equal(done.state, "done"); free = done.result.free; } else await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+	assert.equal(free?.kind, "memory");
+	assert.equal(free?.question, "why TOA?");
+	assert.ok(free?.prose);
 	reader.cancel().catch(() => {});
 } finally {
 	await server.close();

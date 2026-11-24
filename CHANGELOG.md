@@ -8,6 +8,16 @@ All notable changes to this package are listed here. The format follows
 
 ### Added
 
+- Paper chat: a question can be put to four sources, chosen with a
+  button under the input box: the chat's own papers (as before), the
+  rest of your library (cited by paper and page), the model's memory
+  (no sources) or the web through your own search engine (SearXNG
+  address or Exa key; links to the pages). "Ask again with" on an
+  answer puts the same question to another source. Only answers from
+  the chat's own papers go into its report.
+- Paper chat: every answer is a block whose head line names its source
+  and shows the running step, then what the answer used and how long it
+  took; a failed question shows its reason in red.
 - History lists notes and notebooks: a switch Chats | Notes | Notebooks
   in the paper-chat History, entries per paper or shared folder with the
   date of the last change, open with the PDF, delete with a confirmation
@@ -138,6 +148,9 @@ All notable changes to this package are listed here. The format follows
 - Library: when pi starts inside a configured PDF folder, the whole
   folder and its subfolders are read (before, only the PDFs lying
   directly in it).
+- Paper chat: a PDF whose file name ends in a space before ".pdf" could
+  not be asked as part of a chosen set of papers ("paper not in the
+  matched library").
 
 ## [0.4.2] - 2026-11-16
 

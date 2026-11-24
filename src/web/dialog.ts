@@ -36,6 +36,7 @@ import type { Stage } from "./files.ts";
 import type { SearchForm } from "./intake.ts";
 import type { BlockMode } from "./blockcache.ts";
 import type { JobInfo } from "./jobs.ts";
+import type { AskSource, FreeAnswer } from "./beyond.ts";
 import { fallbackText, helpPrompt, HELP_SYSTEM, looksLikeQuestion, looksLikeSmallTalk, navigationChips, navigationIntent, STEP_ACCEPTS } from "./help.ts";
 
 /* ------------------------------------------------------------------ *
@@ -92,7 +93,7 @@ export interface ListBlock {
 
 export interface Message {
 	id: number;
-	role: "assistant" | "user" | "working" | "answer" | "card" | "results" | "divider";
+	role: "assistant" | "user" | "working" | "answer" | "free" | "card" | "results" | "divider";
 	/** Plain text; the browser renders **bold** and `code` only. */
 	text?: string;
 	/** Smaller second paragraph. */
@@ -113,6 +114,17 @@ export interface Message {
 	/** Results messages: the search run whose cards the browser loads (GET /api/runs/cards). */
 	run?: string;
 	answer?: AnswerView;
+	/** An answer from the model's memory or the web (role "free"). */
+	free?: FreeAnswer;
+	/** Chat questions: where the answer comes from (the working line of
+	 * the question and its answer carry it; absent = the chat's papers). */
+	source?: AskSource;
+	/** Answers: seconds the job took, and for the library how many papers
+	 * were searched. */
+	took?: number;
+	searched?: number;
+	/** Working messages of a failed job: the reason. */
+	jobError?: string;
 	spent?: boolean;
 	/** A help answer (question channel): written by the model over the
 	 * step's help text, or the fixed help text itself. */
@@ -233,6 +245,11 @@ export interface DialogAnswers {
 	scope: string[] | "library";
 	questions: string[];
 	lastQuestion: string;
+	/** Where the chat's questions are answered from (the button under the
+	 * box; absent = the chat's papers), and the source of the question
+	 * that is being answered right now. */
+	askSource?: AskSource;
+	pendingSource?: AskSource;
 	/** A report was started in this conversation (names it in History). */
 	reported?: boolean;
 	/** The chat's report is being written (the parts asked for). */
@@ -269,7 +286,7 @@ export interface DialogState {
 export type DialogEvent =
 	/** `ask`: the text is a question for the helper, not an answer (question
 	 * mode on the page, or a leading "?"). */
-	| { kind: "answer"; text?: string; chip?: string; ids?: string[]; blocks?: string[]; toggles?: string[]; ask?: boolean; filters?: SearchAgainFilters; direction?: "both" | "back" | "forward"; code?: boolean; synonyms?: boolean; period?: PeriodPreset; options?: SearchOptionsAnswer; folder?: string; chat?: ChatOptionsAnswer }
+	| { kind: "answer"; text?: string; chip?: string; ids?: string[]; blocks?: string[]; toggles?: string[]; ask?: boolean; filters?: SearchAgainFilters; direction?: "both" | "back" | "forward"; code?: boolean; synonyms?: boolean; period?: PeriodPreset; options?: SearchOptionsAnswer; folder?: string; chat?: ChatOptionsAnswer; source?: AskSource; again?: boolean }
 	/** A file the server wrote on the user's click (report from the list): shown as a card. */
 	| { kind: "fileWritten"; card: FileCard; quiet?: boolean }
 	| { kind: "helpAnswered"; text: string | null; error?: string }
@@ -279,7 +296,7 @@ export type DialogEvent =
 	| { kind: "authors"; authors: AuthorRow[]; error?: string }
 	| { kind: "authorLookup"; matches: AuthorMatch[]; error?: string }
 	| { kind: "jobStarted"; job: JobInfo }
-	| { kind: "job"; job: JobInfo; search?: SearchOutcome; download?: DownloadOutcome; answer?: AnswerView; report?: ReportOutcome; reply?: string }
+	| { kind: "job"; job: JobInfo; search?: SearchOutcome; download?: DownloadOutcome; answer?: AnswerView; free?: FreeAnswer; searched?: number; report?: ReportOutcome; reply?: string }
 	| { kind: "effectFailed"; effect: Effect["kind"]; error: string }
 	/** `start`: open the new conversation at that stage's first question
 	 * (the rail's "+ New search" / "+ New paper chat") instead of the start screen. */
@@ -306,7 +323,7 @@ export type Effect =
 	| { kind: "lookupAuthor"; prefix: string }
 	| { kind: "startSearch"; form: SearchForm }
 	| { kind: "startSelection"; identifiers: string[]; mailto?: string; saveMailto?: boolean; withoutUnpaywall: boolean; folder?: string }
-	| { kind: "startChat"; question: string; papers: string[] | "library" }
+	| { kind: "startChat"; question: string; papers: string[] | "library"; source: AskSource }
 	/** `language`: the report's prose and page headings follow the language
 	 * of the user's own questions (German or English, like the terminal
 	 * wizard follows the chat); the chat itself stays English. */
@@ -950,7 +967,7 @@ export function reduce(state: DialogState, event: DialogEvent, ctx: DialogContex
 		}
 		case "jobStarted": {
 			const step: StepId = event.job.kind === "search" ? "searching" : event.job.kind === "selection" ? "downloading" : event.job.kind === "report" ? "reporting" : event.job.kind === "chat" ? "answering" : state.step;
-			return result(push({ ...spend(state), step, activeJob: event.job.id, pending: null }, { role: "working", job: event.job.id, jobLabel: event.job.label, jobState: "running", ...(event.job.kind === "selection" ? { quiet: true } : {}) }));
+			return result(push({ ...spend(state), step, activeJob: event.job.id, pending: null }, { role: "working", job: event.job.id, jobLabel: event.job.label, jobState: "running", ...(event.job.kind === "selection" ? { quiet: true } : {}), ...(event.job.kind === "chat" ? { source: state.answers.pendingSource ?? "paper" } : {}) }));
 		}
 		case "job":
 			return onJob(state, event, ctx);
@@ -1175,7 +1192,7 @@ function onAnswer(state: DialogState, event: Extract<DialogEvent, { kind: "answe
 		}
 		case "ask":
 		case "finished":
-			return onAsk(echoed, text, chip, ctx, event.chat);
+			return onAsk(echoed, text, chip, ctx, event.chat, { source: event.source, again: event.again });
 		case "reportKind":
 			return onReportKind(echoed, chip, text, ctx);
 		case "searching":
@@ -1599,7 +1616,14 @@ function onPick(state: DialogState, event: Extract<DialogEvent, { kind: "answer"
 	return result(askDownload(next));
 }
 
-function onAsk(input: DialogState, text: string, chip: string, ctx: DialogContext, chat?: ChatOptionsAnswer): ReduceResult {
+const PENDING_LABEL: Record<AskSource, string> = {
+	paper: "retrieving passages and asking the model",
+	library: "searching your library",
+	memory: "asking the model",
+	web: "searching the web",
+};
+
+function onAsk(input: DialogState, text: string, chip: string, ctx: DialogContext, chat?: ChatOptionsAnswer, from?: { source?: AskSource; again?: boolean }): ReduceResult {
 	const state = chat ? withChatScope(input, chat, ctx) : input;
 	// Send with a report selected: no question -> the report now; with a
 	// question -> the answer first, then the report (it then holds it).
@@ -1613,8 +1637,19 @@ function onAsk(input: DialogState, text: string, chip: string, ctx: DialogContex
 	if (chip === "newSearch") return result(askTopic(state));
 	if (!text) return result(askAsk(state, ctx));
 	if (!canAnswer(ctx)) return result(askAsk(say(state, TEXT.askNoModel), ctx));
-	const next = withAnswers(state, { lastQuestion: text, questions: [...new Set([...state.answers.questions, text])], reportAfter: chat?.build });
-	return result(pending(next, "retrieving passages and asking the model"), { kind: "startChat", question: text, papers: next.answers.scope });
+	// A chat over the whole library has no "rest of the library" to ask.
+	const wanted = from?.source ?? state.answers.askSource ?? "paper";
+	const source: AskSource = wanted === "library" && state.answers.scope === "library" ? "paper" : wanted;
+	// Only questions answered from the chat's own papers go into its report.
+	const next = withAnswers(state, {
+		lastQuestion: text,
+		questions: source === "paper" ? [...new Set([...state.answers.questions, text])] : state.answers.questions,
+		reportAfter: source === "paper" ? chat?.build : undefined,
+		pendingSource: source,
+		// "Ask again with" is one question; the button under the box stays.
+		askSource: from?.again ? state.answers.askSource : source,
+	});
+	return result(pending(next, PENDING_LABEL[source]), { kind: "startChat", question: text, papers: next.answers.scope, source });
 }
 
 function onReportKind(state: DialogState, chip: string, text: string, ctx: DialogContext): ReduceResult {
@@ -1713,7 +1748,7 @@ function chatAnswers(state: DialogState, ctx: DialogContext): AnsweredQuestion[]
 	const scope = key(state.answers.scope);
 	const byQuestion = new Map<string, AnsweredQuestion>();
 	for (const message of state.messages) {
-		const answer = message.role === "answer" ? message.answer?.answer : undefined;
+		const answer = message.role === "answer" && (message.source ?? "paper") === "paper" ? message.answer?.answer : undefined;
 		if (!answer || !answer.grounded || key(answer.scope) !== scope) continue;
 		byQuestion.set(answer.question.trim(), answer);
 	}
@@ -1758,7 +1793,9 @@ function onJob(state: DialogState, event: Extract<DialogEvent, { kind: "job" }>,
 	const marked: DialogState = {
 		...state,
 		activeJob: null,
-		messages: state.messages.map((message) => (message.role === "working" && message.job === job.id ? { ...message, jobState: job.state } : message)),
+		messages: state.messages.map((message) => (message.role === "working" && message.job === job.id
+			? { ...message, jobState: job.state, ...(job.state === "failed" ? { jobError: (job.error ?? "unknown error").replace(/\s*\(available: [\s\S]*\)\s*$/, "") } : {}) }
+			: message)),
 	};
 	if (job.state !== "done") {
 		// The engine's "(available: a.pdf, b.pdf, ...)" list helps on the
@@ -1772,11 +1809,13 @@ function onJob(state: DialogState, event: Extract<DialogEvent, { kind: "job" }>,
 				return result(ask(marked, "confirm", { text: `${why} The search did not finish.`, chips: [{ id: "search", label: "Search again", primary: true }, { id: "editSearch", label: "Edit search" }] }));
 			case "selection":
 				return result(ask(marked, "download", { text: `${why} The download did not finish.`, chips: [{ id: "download", label: "Try again", primary: true }, { id: "change", label: "Change the list" }] }));
-			case "chat":
-				// A chat on one PDF stays a plain chat: no scope or report chips.
-				if (onePaper(marked)) return result(ask({ ...marked, pending: null }, "ask", { text: why }));
-				if (marked.answers.reportAfter) return result(askAsk(say(withAnswers(marked, { reportAfter: undefined }), `${why} The report was not written.`), ctx));
-				return result(askAsk(say(marked, `${why}`), ctx));
+			case "chat": {
+				// The question's own line says "stopped" or the reason (in red);
+				// the box takes the next question.
+				const back: DialogState = { ...marked, step: "ask", pending: null, answers: { ...marked.answers, pendingSource: undefined } };
+				if (marked.answers.reportAfter) return result(say(withAnswers(back, { reportAfter: undefined }), "The report was not written."));
+				return result(back);
+			}
 			case "report":
 				return result(askAsk(say(withAnswers(marked, { reportRequest: undefined }), `${why} The report was not written.`), ctx));
 			default:
@@ -1825,12 +1864,20 @@ function onJob(state: DialogState, event: Extract<DialogEvent, { kind: "job" }>,
 				const kept = withAnswers(marked, { questions: marked.answers.questions.filter((question) => question !== asked) });
 				return thenReport(say({ ...kept, step: "ask", pending: null }, event.reply));
 			}
+			const source = marked.answers.pendingSource ?? "paper";
+			const took = job.finished && job.started ? Math.max(1, Math.round((Date.parse(job.finished) - Date.parse(job.started)) / 1000)) : undefined;
+			const facts = { source, job: job.id, ...(took && Number.isFinite(took) ? { took } : {}) };
+			const settled: DialogState = { ...marked, answers: { ...marked.answers, pendingSource: undefined } };
+			if (event.free) {
+				const trail = settled.trail[settled.trail.length - 1] === "ask" ? settled.trail : [...settled.trail, "ask" as StepId];
+				return result(push({ ...spend(settled), step: "ask", trail, pending: null }, { role: "free", step: "ask", free: event.free, ...facts, source: event.free.kind }));
+			}
 			const view = event.answer;
 			if (!view) return result(askAsk(say(withAnswers(marked, { reportAfter: undefined }), "The answer is missing."), ctx));
 			// No repeated instruction after an answer: the answer itself carries
 			// the action chips, the input box invites the next question.
 			const trail = marked.trail[marked.trail.length - 1] === "ask" ? marked.trail : [...marked.trail, "ask" as StepId];
-			return thenReport(push({ ...spend(marked), step: "ask", trail, pending: null }, { role: "answer", step: "ask", answer: view }));
+			return thenReport(push({ ...spend(settled), step: "ask", trail, pending: null }, { role: "answer", step: "ask", answer: view, ...facts, ...(event.searched ? { searched: event.searched } : {}) }));
 		}
 		case "report": {
 			const outcome = event.report;

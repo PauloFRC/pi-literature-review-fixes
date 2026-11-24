@@ -289,13 +289,132 @@
 	// the PDF does not answer): shown as it is, marked quietly as not
 	// backed by the PDF. The HTML reports keep their strong warning.
 	const UNCITED_TAG = '<span class="uncited" title="The model cited no passage: nothing in this reply is backed by the PDF">no source cited</span>';
+	/* ---- where a chat question is answered from ----
+	 * The chat's own papers, the rest of the library, the model's memory or
+	 * the web. Every answer is a block with a fine edge in its source's
+	 * colour; the head line names the source and carries the job's status. */
+	const ASK_ICON = {
+		paper: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/></svg>',
+		library: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4v16"/><path d="M9 4v16"/><path d="M13 5l5 15"/><path d="M3 20h18"/></svg>',
+		memory: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/><path d="M19 16l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg>',
+		web: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c3 3 3 15 0 18"/><path d="M12 3c-3 3-3 15 0 18"/></svg>',
+	};
+	const ASK_AGAIN_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 0 1 13.7-5.6L20 9"/><path d="M20 4v5h-5"/><path d="M20 12a8 8 0 0 1-13.7 5.6L4 15"/><path d="M4 20v-5h5"/></svg>';
+	const ASK_TIP = {
+		paper: "Written by the model from passages of the chat's PDFs. Open the cited pages to check it.",
+		library: "Written by the model from passages of the other papers in your library. Open the cited pages to check it.",
+		memory: "Written from the model's memory, without any source. It may be wrong or invented.",
+		web: "Written by the model from web pages your search engine found. Open the links to check it.",
+	};
+	const ASK_ROW = {
+		paper: "The chat's PDFs only, cited by page",
+		library: "The other PDFs of your library, cited by page",
+		memory: "No sources. May be wrong",
+		web: "Via your search engine. The question leaves this machine",
+	};
+	const ASK_WAIT = { paper: "retrieving passages", library: "searching your library", memory: "writing the answer", web: "asking your search engine" };
+	/** The title of a source; the chat's own papers are named by their number. */
+	function askTitle(source, scope) {
+		if (source === "library") return "From your library";
+		if (source === "memory") return "From model memory";
+		if (source === "web") return "From the web";
+		if (scope === "library") return "From your library";
+		if (scope === "none") return "From the chosen papers";
+		return Array.isArray(scope) && scope.length > 1 ? `From these ${scope.length} papers` : "From this paper";
+	}
+	/** The sources a chat offers: no "rest of the library" over the whole library. */
+	function askSources(scope) {
+		return scope === "library" ? ["paper", "memory", "web"] : ["paper", "library", "memory", "web"];
+	}
+	/** The papers the next question goes to: the ticks of a chat over several
+	 * papers ("none" while nothing is chosen), else the chat's own scope. */
+	function askScope() {
+		if (state.chatMenu) {
+			const pick = chatScope();
+			return pick.chosen ? pick.scope : "none";
+		}
+		return state.dialog && state.dialog.answers ? state.dialog.answers.scope : null;
+	}
+	function currentAskSource() {
+		const scope = askScope();
+		const source = state.askSource || "paper";
+		return askSources(scope).includes(source) ? source : "paper";
+	}
+	/** The job behind an answer: its own, or the working line before it. */
+	function jobOfMessage(message) {
+		if (message.job) return message.job;
+		const all = (state.dialog && state.dialog.messages) || [];
+		for (let i = all.indexOf(message) - 1; i >= 0; i -= 1) {
+			if (all[i].role === "working") return all[i].job || "";
+			if (all[i].role === "answer" || all[i].role === "free") break;
+		}
+		return "";
+	}
+	const isChatJob = (message) => Boolean(message.source) || /^question:/.test(message.jobLabel || "");
+	/** The head line of an answer block: icon, title, then in grey the
+	 * running step, the reason of a failure, or what the answer used. A
+	 * click opens the job's log. */
+	function askHeadHtml({ source, scope, job, mode, status }) {
+		const lines = (job && state.lines.get(job)) || [];
+		const open = job && state.workingOpen.has(job);
+		const live = mode === "running" || mode === "failed" || mode === "cancelled";
+		return `<details class="working anshead" ${job ? `data-job="${esc(job)}"` : ""} ${open ? "open" : ""}><summary title="${esc(ASK_TIP[source])}"><span class="aico">${ASK_ICON[source]}</span><span class="attl">${esc(askTitle(source, scope))}</span><span class="${live ? "wstatus" : "afacts"}">${esc(status || "")}</span>${mode === "running" && job ? '<button type="button" class="stop-job" title="Stop the job (Esc)">Stop</button>' : ""}</summary><pre>${lines.slice(-200).map(lineHtml).join("") || '<span class="dim">no progress lines kept</span>'}</pre></details>`;
+	}
+	const seconds = (took) => (took ? `${took} s` : "");
+	function answerFacts(message) {
+		const round = message.answer && message.answer.answer;
+		const sites = (round && round.sites) || [];
+		const parts = [];
+		if ((message.source || "paper") === "library") {
+			const cited = new Set(sites.map((site) => site.paper_key)).size;
+			parts.push(message.searched ? `${cited} of ${message.searched} papers` : `${cited} paper${cited === 1 ? "" : "s"}`);
+		} else {
+			const passages = new Set(sites.map((site) => `${site.paper_key}#${site.chunk_id}`)).size;
+			parts.push(`${passages} passage${passages === 1 ? "" : "s"}`);
+		}
+		if (message.took) parts.push(seconds(message.took));
+		return parts.join(" · ");
+	}
+	/** "Ask again with": the same question put to another source. */
+	function againHtml(message) {
+		if (isDemo()) return "";
+		return `<div class="again"><button type="button" class="again-btn" data-again="${message.id}" title="Put the same question to another source">${ASK_AGAIN_ICON}Ask again with ▾</button></div>`;
+	}
+	/** An answer from the model's memory or the web. */
+	function freeHtml(message) {
+		const free = message.free;
+		let html = proseHtml(free.prose || "", [], []);
+		if (free.kind === "web") {
+			const byNumber = new Map((free.links || []).map((link) => [String(link.n), link]));
+			html = html.replace(/\[(\d+)\]/g, (match, n) => {
+				const link = byNumber.get(n);
+				return link ? `<a class="cite web" href="${esc(link.url)}" target="_blank" rel="noopener noreferrer" title="${esc(`${link.title} · ${link.host}`)}">W${esc(n)}</a>` : "";
+			});
+		} else {
+			// Publications the model named from memory: marked, never linked.
+			for (const mention of free.mentions || []) html = html.split(esc(mention)).join(`<span class="memref" title="Named from the model's memory; not a checked reference">${esc(mention)}</span>`);
+		}
+		const list = free.kind === "web" && (free.links || []).length
+			? `<ul class="websrcs">${free.links.map((link) => `<li><span class="n">W${link.n}</span><a href="${esc(link.url)}" target="_blank" rel="noopener noreferrer">${esc(link.title)}</a> <span class="host">${esc(link.host)}</span></li>`).join("")}</ul>` : "";
+		const facts = [free.kind === "web" ? `${(free.links || []).length} of ${free.hits || 0} results` : "", seconds(message.took)].filter(Boolean).join(" · ");
+		return `<div class="ans src-${free.kind}">${askHeadHtml({ source: free.kind, job: jobOfMessage(message), mode: "done", status: facts })}<div class="answer"><div class="prose">${html}</div>${list}</div>${againHtml(message)}</div>`;
+	}
+	/** The line of a chat question while it runs, was stopped or failed. A
+	 * finished one shows nothing: its answer carries the head line. */
+	function chatWorkingHtml(message) {
+		if (message.jobState === "done") return "";
+		const source = message.source || "paper";
+		const mode = message.jobState === "running" ? "running" : message.jobState === "cancelled" ? "cancelled" : "failed";
+		return `<div class="msg assistant"><div class="ans src-${source} ${mode === "running" ? "loading" : "failed"}">${askHeadHtml({ source, scope: state.dialog && state.dialog.answers ? state.dialog.answers.scope : null, job: message.job, mode, status: workingStatus(message) })}</div></div>`;
+	}
 	function answerHtml(view, msgId) {
 		const round = view.answer;
 		state.answerViews = state.answerViews || new Map();
 		state.answerViews.set(String(msgId), view);
 		// The prose with its citation marks, nothing below it: the passage,
 		// the paper and its DOI show when hovering a mark.
-		const letters = onePdfChat() ? null : paperLetters();
+		const own = ((state.dialog && state.dialog.messages) || []).find((message) => String(message.id) === String(msgId));
+		const letters = onePdfChat() && !(own && own.source === "library") ? null : paperLetters();
 		return `<div class="answer ${round.grounded ? "" : "ungrounded"}">${round.grounded ? "" : UNCITED_TAG}<div class="prose">${proseHtml(round.prose, round.sites || [], view.hrefs, msgId, letters)}</div></div>`;
 	}
 
@@ -927,6 +1046,15 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 	 * opens the full log (the dark block). */
 	function workingStatus(message) {
 		const lines = state.lines.get(message.job) || [];
+		// A chat question: the running step, "stopped", or the reason.
+		if (isChatJob(message)) {
+			if (message.jobState === "running") return `${lines.length ? lines[lines.length - 1].text : ASK_WAIT[message.source || "paper"]} ...`;
+			if (message.jobState === "cancelled") return "stopped";
+			if (message.jobState === "done") return "";
+			// The reason in short; the hint after " -- " and the rest are in the log.
+			const why = String(message.jobError || "see the log").split(" -- ")[0].split(": LLM server at ")[0];
+			return `failed: ${why.length > 160 ? `${why.slice(0, 157)}...` : why}`;
+		}
 		if (message.jobState === "running") return lines.length ? `${lines[lines.length - 1].text} ...` : `${message.jobLabel} ...`;
 		return `${message.jobState === "done" ? "Done" : message.jobState === "cancelled" ? "Stopped" : "Failed"}: ${message.jobLabel}`;
 	}
@@ -942,13 +1070,15 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 			case "user":
 				return `<div class="msg user" data-id="${message.id}"><div class="bubble">${esc(message.text)}</div></div>`;
 			case "working":
-				return workingHtml(message);
+				return isChatJob(message) ? chatWorkingHtml(message) : workingHtml(message);
+			case "free":
+				return `<div class="msg assistant" data-id="${message.id}">${freeHtml(message)}</div>`;
 			case "card":
 				return `<div class="msg card" data-id="${message.id}">${cardHtml(message)}</div>`;
 			case "results":
 				return `<div class="msg results" data-id="${message.id}" data-run="${esc(message.run)}">${resultsHtml(message.run)}</div>`;
 			case "answer":
-				return `<div class="msg assistant ${message.spent ? "spent" : ""}" data-id="${message.id}" data-step="${esc(message.step || "")}">${answerHtml(message.answer, message.id)}${onePdfChat() ? "" : chipsHtml(message)}</div>`;
+				return `<div class="msg assistant ${message.spent ? "spent" : ""}" data-id="${message.id}" data-step="${esc(message.step || "")}"><div class="ans src-${esc(message.source || "paper")}">${askHeadHtml({ source: message.source || "paper", scope: message.answer.answer ? message.answer.answer.scope : null, job: jobOfMessage(message), mode: "done", status: answerFacts(message) })}${answerHtml(message.answer, message.id)}${againHtml(message)}</div>${onePdfChat() ? "" : chipsHtml(message)}</div>`;
 			case "divider":
 				return `<div class="msg divider" data-id="${message.id}"><span>${esc(message.text || "")}</span></div>`;
 			default:
@@ -959,7 +1089,13 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 	/** The input box says what the open step expects. */
 	function placeholderFor(step) {
 		switch (step) {
-			case "ask": case "finished": return onePdfChat() ? "Ask another question about this PDF ..." : "Ask a question about the PDFs ...";
+			case "ask": case "finished": {
+				const source = state.askPill ? currentAskSource() : "paper";
+				if (source === "library") return "Ask the rest of your library ...";
+				if (source === "memory") return "Ask the model's memory ...";
+				if (source === "web") return "Ask the web ...";
+				return onePdfChat() ? "Ask another question about this PDF ..." : "Ask a question about the PDFs ...";
+			}
 			case "start": case "topic": return "Describe what you are looking for ...";
 			case "blocks": return "Confirm or edit the blocks above, or type new lines ...";
 			case "period": return "Pick a period, or type a range such as 2015-2024 ...";
@@ -1110,7 +1246,12 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 			const icon = document.querySelector(`#stage-${n} svg`);
 			parts.unshift(`<div class="stagehead">${icon ? icon.outerHTML : ""}<span>${n === 2 ? "Summarize &amp; synthesize" : "Search &amp; select"}</span></div>`);
 		}
-		if (view.pending && !dropMode) parts[resultsView ? "unshift" : "push"](`<div class="msg pending"><span class="dot busy"></span>${esc(view.pending)} ...</div>`);
+		if (view.pending && !dropMode) {
+			const asking = !resultsView && view.answers && view.answers.pendingSource && ["ask", "answering"].includes(view.step);
+			parts[resultsView ? "unshift" : "push"](asking
+				? `<div class="msg assistant"><div class="ans src-${esc(view.answers.pendingSource)} loading">${askHeadHtml({ source: view.answers.pendingSource, scope: view.answers.scope, job: "", mode: "running", status: `${view.pending} ...` })}</div></div>`
+				: `<div class="msg pending"><span class="dot busy"></span>${esc(view.pending)} ...</div>`);
+		}
 		const keepTop = thread.scrollTop;
 		thread.innerHTML = parts.join("");
 		if (fresh) heroAnimate();
@@ -1141,7 +1282,7 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 				// The demo opens it with every answer: the passage is the point.
 				if (fresh && first && (showingPdf || isDemo() || state.tabs.some((tab) => tab.id === state.activeTab))) openPaperTab(sites[firstIndex].paper_key, first);
 				else if (!state.activeTab && !shell.classList.contains("no-report")) activateTab(state.tabs[0].id);
-			} else if (fresh && first && (showingPdf || isDemo())) showPdf(first);
+			} else if (fresh && first && (showingPdf || isDemo()) && newest.source !== "library") showPdf(first);
 		} else if (!newest && state.autoCited === undefined) state.autoCited = null;
 		// Every dialog change follows an answer or finishes a wait: show it.
 		// A results page keeps the reader's place; only a new list starts at its top.
@@ -1178,7 +1319,16 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		$("input").title = request ? "Type @ and a name to add an author" : "";
 		$("btn-upload").hidden = !chatMenu;
 		$("btn-upload").disabled = busy;
-		$("pills").hidden = !request && !chatMenu;
+		// The source button under the box: every paper chat has it (not the demo).
+		const askPill = !request && !isDemo() && ["ask", "finished", "answering"].includes(view.step);
+		if (askPill && state.askKey !== view.chatSession) {
+			state.askKey = view.chatSession;
+			state.askSource = (view.answers && view.answers.askSource) || "paper";
+		}
+		if (!askPill && state.askPill && !chatMenu) { $("pills").innerHTML = ""; renderOptions(false); }
+		state.askPill = askPill;
+		if (askPill && !chatMenu) $("pills").innerHTML = askPillHtml();
+		$("pills").hidden = !request && !chatMenu && !askPill;
 		$("btn-plus").disabled = busy;
 		$("btn-plus").title = chatMenu ? "Sources and report" : "Search options";
 		$("btn-plus").setAttribute("aria-label", $("btn-plus").title);
@@ -2242,6 +2392,79 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		if (question && entryArgs && entryKey) entryTyping(...entryArgs);
 	}
 	const pdfCount = (n) => `${n} PDF${n === 1 ? "" : "s"}`;
+	/** The button under the box: where the next questions are answered from. */
+	function askPillHtml() {
+		if (!state.askPill) return "";
+		const source = currentAskSource();
+		return `<button type="button" class="askfrom src-${source}" id="btn-askfrom" title="Search scope: ${esc(ASK_ROW[source])}" aria-haspopup="menu">${ASK_ICON[source]}<span>${esc(askTitle(source, askScope()))}</span></button>`;
+	}
+	/** The list of sources, at a button: `onPick(source)`. */
+	function openAskMenu(anchor, { sources, current, up, onPick }) {
+		closeAskMenu();
+		const scope = askScope();
+		const menu = document.createElement("div");
+		menu.className = "askmenu";
+		menu.id = "askmenu";
+		menu.setAttribute("role", "menu");
+		const noEngine = !(state.info && state.info.webSearch);
+		menu.innerHTML = sources.map((source) => {
+			const off = source === "web" && noEngine;
+			return `<button type="button" role="menuitem" class="src-${source} ${source === current ? "on" : ""} ${off ? "off" : ""}" data-source="${source}" ${off ? 'title="No search engine is set up: a click opens the Settings"' : ""}>${ASK_ICON[source]}<span><span class="t">${esc(askTitle(source, scope))}</span><span class="s">${esc(off ? "Needs your own search engine (Settings)" : ASK_ROW[source])}</span></span></button>`;
+		}).join("");
+		document.body.append(menu);
+		const box = anchor.getBoundingClientRect();
+		const width = menu.offsetWidth;
+		menu.style.left = `${Math.max(8, Math.min(box.left, window.innerWidth - width - 8))}px`;
+		if (up) menu.style.bottom = `${window.innerHeight - box.top + 6}px`;
+		else if (box.bottom + 6 + menu.offsetHeight > window.innerHeight - 8) menu.style.bottom = `${window.innerHeight - box.top + 6}px`;
+		else menu.style.top = `${box.bottom + 6}px`;
+		anchor.classList.add("open");
+		state.askMenu = { anchor };
+		menu.addEventListener("click", (event) => {
+			const row = event.target.closest("button[data-source]");
+			if (!row) return;
+			closeAskMenu();
+			if (row.classList.contains("off")) { openSettingsAt("set-searxng"); return; }
+			onPick(row.dataset.source);
+		});
+	}
+	function closeAskMenu() {
+		const menu = $("askmenu");
+		if (menu) menu.remove();
+		if (state.askMenu) state.askMenu.anchor.classList.remove("open");
+		state.askMenu = null;
+	}
+	document.addEventListener("click", (event) => {
+		const pill = event.target.closest("#btn-askfrom");
+		if (pill) {
+			if (state.askMenu) { closeAskMenu(); return; }
+			const scope = askScope();
+			openAskMenu(pill, { sources: askSources(scope), current: currentAskSource(), up: true, onPick: (source) => {
+				state.askSource = source;
+				$("pills").innerHTML = state.chatMenu ? chatPillsHtml() : askPillHtml();
+				$("input").placeholder = placeholderFor(state.dialog ? state.dialog.step : "");
+				$("input").focus();
+			} });
+			return;
+		}
+		const again = event.target.closest(".again-btn");
+		if (again) {
+			if (state.askMenu) { closeAskMenu(); return; }
+			const message = ((state.dialog && state.dialog.messages) || []).find((item) => String(item.id) === again.dataset.again);
+			if (!message) return;
+			const question = message.free ? message.free.question : message.answer && message.answer.answer ? message.answer.answer.question : "";
+			const scope = askScope();
+			const own = message.source || (message.free ? message.free.kind : "paper");
+			openAskMenu(again, { sources: askSources(scope).filter((source) => source !== own), current: "", up: false, onPick: (source) => {
+				if (!question) return;
+				answer({ text: question, source, again: true, ...(state.chatMenu ? chatPayload() : {}) });
+			} });
+			return;
+		}
+		if (state.askMenu && !event.target.closest("#askmenu")) closeAskMenu();
+	});
+	document.addEventListener("keydown", (event) => { if (event.key === "Escape" && state.askMenu) closeAskMenu(); });
+
 	function chatPillsHtml() {
 		const c = state.chat;
 		const { label, count } = chatScope();
@@ -2251,7 +2474,7 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 			: pick.scope === "library"
 				? `<span class="pill" data-go="scope" title="Whole library">${chatIcon("library")}Whole library · ${pdfCount(count)}<button type="button" class="x" data-clear="scope" aria-label="Clear the sources">×</button></span>`
 				: `<span class="pill" data-go="scope" title="${esc(label)}">${chatIcon(pick.folders ? "folders" : "papers")}${esc(label)} · ${pdfCount(count)}<button type="button" class="x" data-clear="scope" aria-label="Clear the sources">×</button></span>`];
-		return pills.join("") + reportButtonsHtml();
+		return askPillHtml() + pills.join("") + reportButtonsHtml();
 	}
 	function chatMenuHtml() {
 		const c = state.chat;
@@ -2551,6 +2774,7 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		// The menu's settings are read while the box still holds the request
 		// (its synonym blocks belong to that text).
 		const extras = request ? optionsPayload() : state.chatMenu && !ask ? chatPayload() : {};
+		if (!request && !ask && state.askPill) extras.source = currentAskSource();
 		$("input").value = "";
 		setMenu(false);
 		answer({ text: text.replace(/^\?\s*/, ""), ...(ask ? { ask: true } : collect(currentQuestion())), ...extras });
