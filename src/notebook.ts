@@ -1,6 +1,6 @@
 /**
- * Notebooks per paper: one folder per library paper under
- * <store>/notebooks/ (named like the paper's notes folder), holding marimo
+ * Notebooks per paper: the notebooks/ part of a paper's folder
+ * (<store>/papers/<paper>/notebooks/, see store.ts), holding marimo
  * notebooks (<author>_<year>.py, then _2, _3 ...), the choice of method
  * sections for the notebook's LLM (.llm-context.json) and an optional
  * AGENTS.md for terminal agents.
@@ -17,10 +17,10 @@
  */
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { noteDirName, type PaperRef } from "./notes.ts";
+import { dirname, join } from "node:path";
+import type { PaperRef } from "./notes.ts";
+import { ensurePaperDir, findPaperDir, NOTEBOOKS_PART, PAPER_FACTS_FILE, paperDirs, paperFolderByDir, prunePaperFolder, readPaperFacts, storePlaces } from "./store.ts";
 
-export const NOTEBOOKS_DIR = "notebooks";
 /** The folder's link to its paper (base, DOI, title), for renamed PDFs. */
 export const PAPER_FILE = ".paper.json";
 export const AGENTS_FILE = "AGENTS.md";
@@ -70,8 +70,9 @@ export const PACKAGE_CHOICES: PackageChoice[] = [
 	{ id: "geopandas", pip: "geopandas", importLine: "import geopandas as gpd", names: ["gpd"], preset: false },
 ];
 
-export function notebooksRoot(store: string): string {
-	return join(store, NOTEBOOKS_DIR);
+/** The notebooks/ part of a paper folder (by the paper's folder name). */
+export function notebooksIn(store: string, dir: string): string {
+	return join(storePlaces(store).papers, dir, NOTEBOOKS_PART);
 }
 
 function readPaperFile(folder: string): Record<string, string> {
@@ -85,25 +86,10 @@ function readPaperFile(folder: string): Record<string, string> {
 	}
 }
 
-/** The notebook folder of a paper (its name below notebooks/), or null
- * when none exists. A folder left behind under an older base moves to the
- * current name when its DOI matches and no other paper holds that base. */
-export function findNotebookDir(store: string, paper: PaperRef, liveBases?: Set<string>): string | null {
-	const root = notebooksRoot(store);
-	const name = noteDirName(paper.base);
-	if (existsSync(join(root, name))) return name;
-	const doi = (paper.doi ?? "").toLowerCase();
-	if (!doi || !existsSync(root)) return null;
-	for (const entry of readdirSync(root, { withFileTypes: true })) {
-		if (!entry.isDirectory() || entry.name === name) continue;
-		const meta = readPaperFile(join(root, entry.name));
-		if ((meta.doi ?? "").toLowerCase() !== doi) continue;
-		if (meta.paper && liveBases?.has(meta.paper)) continue;
-		renameSync(join(root, entry.name), join(root, name));
-		writePaperFile(join(root, name), paper);
-		return name;
-	}
-	return null;
+/** The folder name of a paper that has a notebook folder, or null. */
+export function findNotebookDir(store: string, paper: PaperRef): string | null {
+	const dir = findPaperDir(store, paper);
+	return dir && existsSync(notebooksIn(store, dir)) ? dir : null;
 }
 
 function writePaperFile(folder: string, paper: PaperRef): void {
@@ -111,9 +97,8 @@ function writePaperFile(folder: string, paper: PaperRef): void {
 }
 
 /** The paper's notebook folder, created when missing; absolute path. */
-export function ensureNotebookDir(store: string, paper: PaperRef, liveBases?: Set<string>): string {
-	const name = findNotebookDir(store, paper, liveBases) ?? noteDirName(paper.base);
-	const folder = join(notebooksRoot(store), name);
+export function ensureNotebookDir(store: string, paper: PaperRef): string {
+	const folder = notebooksIn(store, ensurePaperDir(store, paper));
 	mkdirSync(folder, { recursive: true });
 	writePaperFile(folder, paper);
 	return folder;
@@ -146,27 +131,28 @@ export function listNotebooks(folder: string): NotebookFile[] {
 	return out.sort((a, b) => b.time - a.time).map(({ name, updated }) => ({ name, updated }));
 }
 
-/** The bases of the papers that have at least one notebook. */
+/** The bases of the papers that have at least one notebook (every copy
+ * of such a paper). */
 export function notebookBases(store: string): string[] {
-	const root = notebooksRoot(store);
-	if (!existsSync(root)) return [];
-	const out: string[] = [];
-	for (const entry of readdirSync(root, { withFileTypes: true })) {
-		if (!entry.isDirectory()) continue;
-		const folder = join(root, entry.name);
-		const meta = readPaperFile(folder);
-		if (meta.paper && listNotebooks(folder).length) out.push(meta.paper);
+	const out = new Set<string>();
+	for (const dir of paperDirs(store)) {
+		const folder = notebooksIn(store, dir);
+		if (!listNotebooks(folder).length) continue;
+		for (const base of notebookFolderBases(folder)) out.add(base);
 	}
-	return out;
+	return [...out];
 }
 
 /** A paper's notebook folder as the History lists it. */
 export interface NotebookEntry {
-	/** Folder name below notebooks/. */
+	/** The paper's folder name below papers/. */
 	dir: string;
+	/** The notebooks folder (absolute). */
 	folder: string;
 	/** Base, DOI and title from the folder's paper file. */
 	paper: string;
+	/** The bases of all the paper's copies. */
+	bases: string[];
 	doi: string;
 	title: string;
 	/** Last change of the newest notebook (ISO). */
@@ -177,27 +163,23 @@ export interface NotebookEntry {
 
 /** Every paper notebook folder with at least one notebook, newest first. */
 export function listNotebookEntries(store: string): NotebookEntry[] {
-	const root = notebooksRoot(store);
-	if (!existsSync(root)) return [];
 	const out: NotebookEntry[] = [];
-	for (const entry of readdirSync(root, { withFileTypes: true })) {
-		if (!entry.isDirectory()) continue;
-		const folder = join(root, entry.name);
+	for (const dir of paperDirs(store)) {
+		const folder = notebooksIn(store, dir);
 		const files = listNotebooks(folder);
 		if (!files.length) continue;
 		const meta = readPaperFile(folder);
-		out.push({ dir: entry.name, folder, paper: meta.paper ?? "", doi: meta.doi ?? "", title: meta.title ?? "", updated: files[0].updated, files: files.map((file) => file.name) });
+		out.push({ dir, folder, paper: meta.paper ?? "", bases: notebookFolderBases(folder), doi: meta.doi ?? "", title: meta.title ?? "", updated: files[0].updated, files: files.map((file) => file.name) });
 	}
 	return out.sort((a, b) => b.updated.localeCompare(a.updated));
 }
 
-/** A paper's notebook folder by its folder name, or null unless the name
- * is one of the folders in notebooks/ (no paths, nothing outside). */
+/** A paper's notebook folder by the paper's folder name, or null unless
+ * the name is a folder in papers/ that has one (no paths, nothing outside). */
 export function notebookFolderByDir(store: string, dir: string): string | null {
-	const root = notebooksRoot(store);
-	if (!dir || dir === "." || dir === ".." || /[\\/]/.test(dir) || !existsSync(root)) return null;
-	const found = readdirSync(root, { withFileTypes: true }).some((entry) => entry.isDirectory() && entry.name === dir);
-	return found ? join(root, dir) : null;
+	if (!paperFolderByDir(store, dir)) return null;
+	const folder = notebooksIn(store, dir);
+	return existsSync(folder) ? folder : null;
 }
 
 /** Delete a notebook folder with everything in it (notebooks, AGENTS.md,
@@ -205,6 +187,8 @@ export function notebookFolderByDir(store: string, dir: string): string | null {
 export function deleteNotebookFolder(folder: string): boolean {
 	if (!existsSync(folder)) return false;
 	rmSync(folder, { recursive: true, force: true });
+	// A paper folder left with nothing but its facts goes too.
+	if (existsSync(join(dirname(folder), PAPER_FACTS_FILE))) prunePaperFolder(dirname(folder));
 	return true;
 }
 
@@ -418,6 +402,13 @@ export function notebookFolderBase(folder: string): string {
 	return readPaperFile(folder).paper ?? "";
 }
 
+/** The bases of every copy of the paper a notebook folder belongs to
+ * (the one it was made for first). */
+export function notebookFolderBases(folder: string): string[] {
+	const made = readPaperFile(folder).paper;
+	return [...new Set([...(made ? [made] : []), ...(readPaperFacts(dirname(folder))?.bases ?? [])])];
+}
+
 /** The text the relay appends to the system message of marimo's chat:
  * the paper and its ticked method sections (PDF text, PDF pages). Empty
  * when no section is ticked. */
@@ -469,9 +460,35 @@ export interface AgentsInput {
 
 /** AGENTS.md for a terminal agent working in the folder: the material,
  * and the rules block only when ticked. */
+/** What lies around a notebook folder (told to terminal agents). */
+const AROUND_PAPER = [
+	"## This folder",
+	"",
+	"The notebooks lie in `notebooks/` of the paper's own folder. One level up, to read but not to change:",
+	"",
+	"- `paper.json`: title, authors, year, DOI and the paths of the paper's PDF",
+	"- `paper.txt`: the PDF's text page by page (when the paper is indexed; no figures, no reference list)",
+	"- `notes/notes.md`: the user's notes on the paper, with their images in `notes/img/`",
+	"- `chats/` and `reports/`: earlier questions and answers on the paper (JSON, HTML)",
+	"- a copy of the PDF, when the user put one there",
+	"",
+	"Write only inside `notebooks/`.",
+];
+const AROUND_COLLECTION = [
+	"## This folder",
+	"",
+	"The notebooks lie in `notebooks/` of the collection's own folder. One level up, to read but not to change:",
+	"",
+	"- `collection.json`: the collection's name and its papers",
+	"- `notes/notes.md`: the user's notes on the collection, with their images in `notes/img/`",
+	"- `chats/` and `reports/`: earlier questions and answers over these papers (JSON, HTML)",
+	"",
+	"Write only inside `notebooks/`.",
+];
+
 export function agentsMarkdown(input: AgentsInput): string {
 	const { paper, parts } = input;
-	const out = ["# Paper notebook", "", `This folder belongs to one paper. The marimo notebook \`${input.notebook}\` works with it.`, ""];
+	const out = ["# Paper notebook", "", `This folder belongs to one paper. The marimo notebook \`${input.notebook}\` works with it.`, "", ...AROUND_PAPER, ""];
 	if (parts.includes("paper")) {
 		out.push("## Paper", "", `- Title: ${paper.title || paper.base}`);
 		if (paper.authors.length) out.push(`- Authors: ${paper.authors.join(", ")}`);
@@ -512,7 +529,7 @@ export interface CollectionAgentsInput {
  * PDF, ticked sections), the collection's note, the rules when ticked. */
 export function collectionAgentsMarkdown(input: CollectionAgentsInput): string {
 	const { parts } = input;
-	const out = ["# Collection notebook", "", `This folder belongs to the collection "${input.name}" (${input.papers.length} papers). The marimo notebook \`${input.notebook}\` works with them.`, ""];
+	const out = ["# Collection notebook", "", `This folder belongs to the collection "${input.name}" (${input.papers.length} papers). The marimo notebook \`${input.notebook}\` works with them.`, "", ...AROUND_COLLECTION, ""];
 	input.papers.forEach(({ paper, sections }, index) => {
 		if (!parts.includes("paper") && !parts.includes("pdf") && !(parts.includes("sections") && sections.length)) return;
 		out.push(`## Paper ${index + 1}: ${paper.title || paper.base}`, "");

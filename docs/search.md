@@ -174,7 +174,7 @@ After the results card, `/lit-search` asks **Which papers do you want as PDFs?**
 
 ## Results page
 
-- `lit-search/<date>_<query>.html` in the store, plus a JSON sidecar with the same base name. Store location: [Configuration -> Where files live](configuration.md#where-files-live).
+- `searches/<date>_<query>.html` in the store, plus a JSON sidecar with the same base name. Store location: [Configuration -> Where files live](configuration.md#where-files-live).
 - Self-contained, readable offline. Generated from the JSON by fixed code.
 
 ![Results page with the search documentation open](img/search-results-page.png)

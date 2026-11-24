@@ -1,22 +1,25 @@
 /**
  * Collections: a named set of library papers with notes and notebooks of
- * its own, one folder per collection under <store>/collections/<id>/:
- * collection.json (name, members, times), notes.md + img/ (the note, as
- * for a paper, see notes.ts) and notebook/ (marimo notebooks, see
- * notebook.ts).
+ * its own, one folder per collection under <store>/collections/ (see
+ * store.ts): collection.json (id, name, members, times), notes/ (the
+ * note, as for a paper, see notes.ts) and notebooks/ (marimo notebooks,
+ * see notebook.ts).
  *
  * Members are kept by library base with DOI and title, so a renamed PDF is
  * found again by its DOI. The id is made from the name once and never
- * changes; renaming a collection only changes its name.
+ * changes; it names the collection in routes and saved conversations.
+ * The folder has a readable name of its own (the day it was made and its
+ * papers' first authors), kept apart from the id.
  */
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { COLLECTION_FACTS_FILE, COLLECTIONS_DIR as STORE_COLLECTIONS_DIR, collectionFolderName, freeFolderName, isSafeFolderName, namedCollectionFolder, NOTEBOOKS_PART, storePlaces } from "./store.ts";
 
-export const COLLECTIONS_DIR = "collections";
-export const COLLECTION_FILE = "collection.json";
+export const COLLECTIONS_DIR = STORE_COLLECTIONS_DIR;
+export const COLLECTION_FILE = COLLECTION_FACTS_FILE;
 /** The collection's notebook folder (the only folder marimo may write to). */
-export const COLLECTION_NOTEBOOK_DIR = "notebook";
+export const COLLECTION_NOTEBOOK_DIR = NOTEBOOKS_PART;
 /** Collection keys in note and notebook routes: "@" + id ("@" never starts a paper's folder name). */
 export const COLLECTION_KEY_PREFIX = "@";
 export const COLLECTION_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -44,7 +47,7 @@ export interface LiveLibrary {
 }
 
 export function collectionsRoot(store: string): string {
-	return join(store, COLLECTIONS_DIR);
+	return storePlaces(store).collections;
 }
 
 export function isCollectionKey(key: string): boolean {
@@ -55,9 +58,40 @@ export function collectionKey(id: string): string {
 	return `${COLLECTION_KEY_PREFIX}${id}`;
 }
 
-/** The folder of a collection; null for ids this module never makes. */
+/** The id a folder in collections/ holds ("" when it is no collection). */
+function idInFolder(folder: string): string {
+	try {
+		const value = JSON.parse(readFileSync(join(folder, COLLECTION_FILE), "utf8")) as Record<string, unknown>;
+		return typeof value.id === "string" && COLLECTION_ID.test(value.id) ? value.id : "";
+	} catch {
+		return "";
+	}
+}
+
+/** Every collection folder: its name and the id inside. */
+function collectionFolders(store: string): Array<{ name: string; id: string }> {
+	const root = collectionsRoot(store);
+	if (!existsSync(root)) return [];
+	const out: Array<{ name: string; id: string }> = [];
+	for (const entry of readdirSync(root, { withFileTypes: true })) {
+		if (!entry.isDirectory() || !isSafeFolderName(entry.name)) continue;
+		const id = idInFolder(join(root, entry.name));
+		if (id) out.push({ name: entry.name, id });
+	}
+	return out;
+}
+
+/** The folder of a collection (absolute); null when there is none with
+ * this id, or for ids this module never makes. */
 export function collectionDir(store: string, id: string): string | null {
-	return COLLECTION_ID.test(id) ? join(collectionsRoot(store), id) : null;
+	if (!COLLECTION_ID.test(id)) return null;
+	const found = collectionFolders(store).find((folder) => folder.id === id);
+	return found ? join(collectionsRoot(store), found.name) : null;
+}
+
+/** The id of the collection a folder belongs to ("" when none). */
+export function collectionIdOfFolder(folder: string): string {
+	return idInFolder(folder);
 }
 
 /** A name as shown: single spaces, at most COLLECTION_NAME_MAX characters. */
@@ -112,15 +146,18 @@ function parseCollection(id: string, text: string): Collection | null {
 	}
 }
 
-function writeCollection(store: string, collection: Collection): void {
-	const folder = collectionDir(store, collection.id);
-	if (!folder) throw new Error("bad collection id");
+function writeCollectionIn(folder: string, collection: Collection): void {
 	mkdirSync(folder, { recursive: true });
 	const file = join(folder, COLLECTION_FILE);
 	const temp = `${file}.${process.pid}.tmp`;
-	const { id: _id, ...body } = collection;
-	writeFileSync(temp, `${JSON.stringify(body, null, 2)}\n`);
+	writeFileSync(temp, `${JSON.stringify(collection, null, 2)}\n`);
 	renameSync(temp, file);
+}
+
+function writeCollection(store: string, collection: Collection): void {
+	const folder = collectionDir(store, collection.id);
+	if (!folder) throw new Error("no such collection");
+	writeCollectionIn(folder, collection);
 }
 
 /** Members whose PDF was renamed get the current base back by their DOI. */
@@ -157,26 +194,32 @@ export function listCollections(store: string, live?: LiveLibrary): Collection[]
 	const root = collectionsRoot(store);
 	if (!existsSync(root)) return [];
 	const out: Collection[] = [];
-	for (const entry of readdirSync(root, { withFileTypes: true })) {
-		if (!entry.isDirectory() || !COLLECTION_ID.test(entry.name)) continue;
-		const collection = readCollection(store, entry.name, live);
+	for (const { id } of collectionFolders(store)) {
+		const collection = readCollection(store, id, live);
 		if (collection) out.push(collection);
 	}
 	return out.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
-/** A new collection; its id comes from `stem` when given, else from the name. */
-export function createCollection(store: string, name: string, papers: CollectionPaper[], now = new Date(), stem?: string): Collection {
+/** A new collection; its id comes from `stem` when given, else from the
+ * name. Its folder is named `folder` when given (a name of store.ts's
+ * kind), else after the day and the members; a taken name gets "_2". */
+export function createCollection(store: string, name: string, papers: CollectionPaper[], now = new Date(), stem?: string, folder?: string): Collection {
 	const clean = cleanCollectionName(name);
 	if (!clean) throw new Error("a collection needs a name");
 	const members = cleanMembers(papers);
 	if (!members.length) throw new Error("a collection needs at least one paper");
 	const base = collectionSlug(stem && stem.trim() ? stem : clean);
+	const folders = collectionFolders(store);
+	const ids = new Set(folders.map((entry) => entry.id));
 	let id = base;
-	for (let n = 2; existsSync(join(collectionsRoot(store), id)); n += 1) id = `${base}-${n}`;
+	for (let n = 2; ids.has(id); n += 1) id = `${base}-${n}`;
 	const time = now.toISOString();
 	const collection: Collection = { id, name: clean, papers: members, created: time, updated: time };
-	writeCollection(store, collection);
+	const wanted = folder && isSafeFolderName(folder) ? folder : collectionFolderName(now, members);
+	const root = collectionsRoot(store);
+	const taken = existsSync(root) ? readdirSync(root) : [];
+	writeCollectionIn(join(root, freeFolderName(wanted, taken)), collection);
 	return collection;
 }
 
@@ -195,6 +238,27 @@ export function updateCollection(store: string, id: string, change: { name?: str
 	}
 	collection.updated = now.toISOString();
 	writeCollection(store, collection);
+	return collection;
+}
+
+/** Give a collection a name of the user's and name its folder after it
+ * (the day it was made, then the name). The id stays. */
+export function renameCollection(store: string, id: string, name: string, now = new Date()): Collection {
+	const collection = readCollection(store, id);
+	const folder = collectionDir(store, id);
+	if (!collection || !folder) throw new Error("no such collection");
+	const clean = cleanCollectionName(name);
+	if (!clean) throw new Error("a collection needs a name");
+	collection.name = clean;
+	collection.updated = now.toISOString();
+	const wanted = namedCollectionFolder(collection.created || now, clean);
+	const root = collectionsRoot(store);
+	let target = folder;
+	if (wanted && join(root, wanted) !== folder) {
+		target = join(root, freeFolderName(wanted, readdirSync(root)));
+		renameSync(folder, target);
+	}
+	writeCollectionIn(target, collection);
 	return collection;
 }
 

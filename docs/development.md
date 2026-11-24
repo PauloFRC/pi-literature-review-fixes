@@ -204,6 +204,10 @@ API:
 | POST | `/api/dialog/answer`, `/api/dialog/restart`, `/api/dialog/new` | drive the dialog state machine |
 | GET | `/api/history` | conversation list |
 | POST | `/api/history/open`, `/api/history/delete`, `/api/history/clear` | open, delete, clear conversations |
+| POST | `/api/work/reveal` | `{kind: chat\|notes\|notebook, base?}`: show that part of the paper's or collection's folder in the file manager |
+| GET, POST | `/api/paper/pdf-copy` | is the PDF of `base` in its paper folder; copy it there |
+| POST | `/api/collections/rename` | `{key, name}`: name a collection, its folder is renamed after it (409 while its notebook runs) |
+| POST | `/api/work/move` | `{path}`: move `papers/` and `collections/` there (`""` = back into the store); 409 while a job or a notebook runs |
 | POST | `/api/blocks/clear` | forget saved keyword blocks |
 | POST | `/api/indexes/clear` | delete all indexes |
 | POST | `/api/reveal` | show a known folder in the file manager |
@@ -292,9 +296,13 @@ Adapter and engine of a stage share their basename.
 | `src/pdfjs-find.ts` | port of the PDF viewer's find normalization (guarantees highlights) |
 | `src/notemd.ts` | paper notes as blocks, Markdown and HTML (no imports; browser copy `static/notemd.mjs`) |
 | `src/web/proofread.ts` | the notepad's AI corrector: prompts per mode, language detection, reply cleanup, token diff, gates per mode |
-| `src/notes.ts` | paper notes on disk: `<store>/notes/<paper>/notes.md` + `img/`, DOI follow-up after a rename, image type check; the same functions on any folder (`NoteHome`) for a collection's note |
-| `src/collections.ts` | shared folders over several papers ("collections" in code): `<store>/collections/<id>/collection.json` (name, members by base with DOI and title), id from a given stem or the name, members found again by DOI, create / update / delete |
-| `src/notebook.ts` | paper notebooks on disk: `<store>/notebooks/<paper>/`, notebook names, starter notebook (PEP 723 header, setup cell, marked head cell), head-cell rewrite, AGENTS.md, marimo's per-process configuration; a collection's head, method text and AGENTS.md |
+| `src/store.ts` | the store's layout in one place: `papers/`, `collections/`, `searches/`, `inbox/`, `system/` (`storePlaces`), the places of the layout before it (`legacyPlaces`), the parts of a paper or collection folder (`workFolder`: `notes/`, `notebooks/`, `chats/`, `reports/`); folder names from the paper's record (year, first author, title words) and for collections (day, first authors, `plus<n>`), letters, digits, `_` and `-` only; one folder per paper identity (`paperIdentity`); `paper.json` (`paperFacts`) and `paper.txt` (`paperText`, the index chunks joined page by page).; paper folders on disk (`findPaperDir`, `ensurePaperDir`, `prunePaperFolder`). Used by notes, notebooks and collections; `writePaperText`; `setWorkHome` / `workHome` for a moved `papers/` + `collections/` |
+| `src/layout.ts` | the store's folders of the layout before `store.ts` renamed to their new places once per process (`ensureLayout`, called when the real store root is resolved in `output.ts`); `copyTree`, `treeSize`, `moveWorkFolders` (copy, compare, then remove) |
+| `src/workfolder.ts` | the folder the work on papers is kept in, for browser and terminal: `collectionForPapers` (the collection of exactly these papers, made when missing), `workFolderForPapers`, `reportDirs`, `reportPathIn`, `paperReportPath` |
+| `src/migrate.ts` | one-time move from the layout before `papers/` at the web server's start: notes, notebook folders and id-named collections are copied to their new folders, marked, then set aside under `<store>/system/old-layout/`; two notes of one paper are joined; `system/migration.log` |
+| `src/notes.ts` | paper notes on disk: `<store>/papers/<paper>/notes/notes.md` + `img/` (the paper folder from `store.ts`, shared by every copy of the paper), image type check; the same functions on any folder (`NoteHome`) for a collection's note |
+| `src/collections.ts` | shared folders over several papers ("collections" in code): `<store>/collections/<name>/collection.json` (id, name, members by base with DOI and title), id from a given stem or the name, the folder named apart from the id (`collectionDir` finds it by the id inside), members found again by DOI, create / update / delete |
+| `src/notebook.ts` | paper notebooks on disk: `<store>/papers/<paper>/notebooks/`, notebook names, starter notebook (PEP 723 header, setup cell, marked head cell), head-cell rewrite, AGENTS.md, marimo's per-process configuration; a collection's head, method text and AGENTS.md |
 | `src/outline.ts` | a paper's sections from its PDF: bookmarks, else numbered heading lines, else pages; text, page, words, proposed ticks |
 | `src/corpus.ts` | corpus PDFs (`libraryFiles`), library matching, embedding-index cache |
 | `src/library.ts` | recursive capped walk of PDF folders, `inbox/`, `meta/` twins by path hash |

@@ -33,7 +33,7 @@ Only the PDFs of the current chat or report scope are tried; a whole-library sco
 
 ## Index
 
-- One index file per PDF under `lit-synthesis/index/` in the store.
+- One index file per PDF under `system/index/` in the store.
 - Steps: text extraction, reference list cut off, chunks of about 1000 characters, embeddings.
 - PDFs without extractable text (scans) are excluded and named.
 - Rebuilt on a change of content hash, embedding model or chunking.
@@ -67,7 +67,7 @@ Only the PDFs of the current chat or report scope are tried; a whole-library sco
 - One grounded answer per question, on a card with the question as it ran and page-exact `file://...pdf#page=N` links.
 - The agent adds only a brief answer; the card is the reference.
 - Each grounded round turns on paper-chat mode: plain inputs run directly as questions, no agent in between. `exit` leaves it.
-- Rounds are appended to a protocol under `lit-synthesis/protocols/`.
+- Rounds are appended to a protocol under `system/protocols/`.
 
 ## Report
 
@@ -87,7 +87,7 @@ Reports run only through the `/lit-synthesis` wizard (many model calls; the wiza
 
 ### Report page
 
-- File: `lit-synthesis/<date>_synthesis_report_<first authors>.html`, e.g. `2026-09-18_synthesis_report_Li_Moortgat_Chen.html`. Up to three first-author surnames in scope order, `_et_al` when more papers follow; without author data, the question slug.
+- File: `<date>_synthesis_report_<first authors>.html` in the `reports/` part of the papers' folder (`papers/<paper>/reports/` for one paper, `collections/<name>/reports/` for several, `collections/library/reports/` for the whole library), from the terminal and the browser alike, e.g. `2026-09-18_synthesis_report_Li_Moortgat_Chen.html`. Up to three first-author surnames in scope order, `_et_al` when more papers follow; without author data, the question slug.
 - Order: paper table (A, B, C), question cards, synthesis, papers in letter order (summary in label rows, cited passages collapsed), "About this report" (metadata, technical notes) collapsed.
 - Prose language: the language of the questions unless set (`--language`). Page labels: the wizard language.
 

@@ -38,6 +38,7 @@ import {
 import { phraseOf } from "./extract.ts";
 import { createBackend, type GenerateOptions, type LlmBackend } from "./llm.ts";
 import { outputRoot } from "./output.ts";
+import { storePlaces } from "./store.ts";
 import {
 	appendRound,
 	type CitationSite,
@@ -837,7 +838,7 @@ export async function runRound(options: ChatOptions, deps?: ChatDeps): Promise<C
 	}
 
 	// 2. Index the scope (cached after the first question), then retrieval.
-	const { indexes, failures } = await ensureIndexed(scopePapers, join(root, "lit-synthesis", "index"), embedModel, corpus, {
+	const { indexes, failures } = await ensureIndexed(scopePapers, storePlaces(root).index, embedModel, corpus, {
 		force: options.reindex,
 		onProgress: onWarn,
 		signal: options.signal,
@@ -1106,7 +1107,7 @@ export async function runChatReport(options: ChatReportOptions, deps?: ChatDeps)
 	}
 
 	// 3. Index, then ONE embed call for all queries.
-	const { indexes, failures } = await ensureIndexed([paper], join(root, "lit-synthesis", "index"), embedModel, corpus, {
+	const { indexes, failures } = await ensureIndexed([paper], storePlaces(root).index, embedModel, corpus, {
 		force: options.reindex,
 		onProgress: onWarn,
 		signal: options.signal,
@@ -1465,7 +1466,7 @@ export async function runReport(options: ReportOptions, deps?: ChatDeps): Promis
 	}
 
 	// 2. Index the whole scope once.
-	const { indexes, failures } = await ensureIndexed(scopePapers, join(root, "lit-synthesis", "index"), embedModel, corpus, {
+	const { indexes, failures } = await ensureIndexed(scopePapers, storePlaces(root).index, embedModel, corpus, {
 		force: options.reindex,
 		onProgress: onWarn,
 		signal: options.signal,

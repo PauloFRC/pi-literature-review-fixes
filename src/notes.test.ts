@@ -3,18 +3,21 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { deletePaperNote, findNoteDir, imageType, listNoteEntries, notedBases, noteDirName, noteFolderByDir, noteImagePath, readNote, saveNoteImage, writeNote } from "./notes.ts";
+import { deletePaperNote, findNoteDir, imageType, listNoteEntries, notedBases, noteFolderByDir, noteImagePath, readNote, saveNoteImage, writeNote } from "./notes.ts";
 
 const store = mkdtempSync(join(tmpdir(), "plr-notes-"));
 try {
-	const paper = { base: "Blanch_2026_hess-30-797-2026", doi: "10.5194/hess-30-797-2026", title: "AI image-based method" };
+	const paper = { base: "Blanch_2026_hess-30-797-2026", doi: "10.5194/hess-30-797-2026", title: "AI image-based method", authors: ["Xabier Blanch"], year: "2026", file: "/pdfs/Blanch_2026_hess-30-797-2026.pdf" };
+	// The paper's folder is named from its record, the note lies in notes/.
+	const dir = "2026_Blanch_AI_image_based_method";
 	assert.equal(readNote(store, paper), null);
 	assert.deepEqual(notedBases(store), []);
 
 	// Saved in the canonical form; front matter from the library, not the page.
 	const saved = writeNote(store, paper, "---\npaper: \"forged\"\n---\n# Method\n\nCameras *four*\n", "grid");
-	assert.equal(saved.dir, paper.base);
-	const file = readFileSync(join(store, "notes", paper.base, "notes.md"), "utf8");
+	assert.equal(saved.dir, dir);
+	const file = readFileSync(join(store, "papers", dir, "notes", "notes.md"), "utf8");
+	assert.deepEqual(JSON.parse(readFileSync(join(store, "papers", dir, "paper.json"), "utf8")).bases, [paper.base]);
 	assert.match(file, /^---\npaper: "Blanch_2026_hess-30-797-2026"\ndoi: "10\.5194\/hess-30-797-2026"\ntitle: "AI image-based method"\nbackground: "grid"\nupdated: "/);
 	assert.match(file, /\n# Method\n\nCameras \*four\*\n$/);
 	const note = readNote(store, paper);
@@ -29,33 +32,42 @@ try {
 	assert.equal(saveNoteImage(store, paper, png, null).src, "img/pasted-1.png");
 	assert.throws(() => saveNoteImage(store, paper, Buffer.from("<svg onload=alert(1)>............"), 1), /not a PNG/);
 	assert.equal(imageType(Buffer.from("GIF89a..........")), "gif");
-	assert.ok(noteImagePath(store, paper.base, "p4-1.png"));
-	assert.equal(noteImagePath(store, paper.base, "../notes.md"), null);
+	assert.ok(noteImagePath(store, dir, "p4-1.png"));
+	assert.equal(noteImagePath(store, dir, "../notes.md"), null);
 	assert.equal(noteImagePath(store, "..", "p4-1.png"), null);
-	assert.equal(noteImagePath(store, paper.base, "p9-1.png"), null);
+	assert.equal(noteImagePath(store, dir, "p9-1.png"), null);
 
-	// Renamed PDF: the note follows by DOI, its folder is renamed.
-	const renamed = { ...paper, base: "Blanch et al 2026" };
-	assert.equal(findNoteDir(store, renamed, new Set([renamed.base])), "Blanch et al 2026");
-	assert.ok(!existsSync(join(store, "notes", paper.base)));
+	assert.ok(existsSync(join(store, "papers", dir, "notes", "img", "p4-1.png")));
+
+	// A renamed PDF and a second copy of the paper share the note (same DOI).
+	const renamed = { ...paper, base: "Blanch et al 2026", file: "/other/Blanch et al 2026.pdf" };
+	assert.equal(findNoteDir(store, renamed), dir);
 	assert.equal(readNote(store, renamed)?.markdown, "# Method\n\nCameras *four*\n");
-	// ... but not while another live paper still holds the old base.
-	const twin = { base: "copy", doi: paper.doi };
-	assert.equal(findNoteDir(store, twin, new Set(["Blanch et al 2026", "copy"])), null);
+	assert.equal(writeNote(store, renamed, "# Method\n\nCameras *five*\n", "blank").dir, dir);
+	assert.equal(readNote(store, paper)?.markdown, "# Method\n\nCameras *five*\n");
+	assert.deepEqual(notedBases(store).sort(), ["Blanch et al 2026", paper.base]);
+	const facts = JSON.parse(readFileSync(join(store, "papers", dir, "paper.json"), "utf8"));
+	assert.deepEqual(facts.pdfs, ["/pdfs/Blanch_2026_hess-30-797-2026.pdf", "/other/Blanch et al 2026.pdf"]);
+	// Another paper with a like name gets a folder of its own.
+	const other = { base: "x", doi: "10.1/other", title: "AI image-based method", authors: ["Blanch"], year: "2026" };
+	assert.equal(findNoteDir(store, other), null);
+	assert.equal(writeNote(store, other, "other", "blank").dir, `${dir}_2`);
+	// A PDF without a record is its own paper; a record found later keeps the folder.
+	const loose = { base: "scan 3" };
+	assert.equal(writeNote(store, loose, "loose", "blank").dir, "scan_3");
+	assert.equal(findNoteDir(store, { base: "scan 3", doi: "10.1/found", title: "Found", authors: ["Lee"], year: "2020" }), "scan_3");
+	assert.equal(findNoteDir(store, { base: "scan 4" }), null);
 
-	// History list: folder, paper, image count; delete only listed folders.
-	const listed = listNoteEntries(store);
-	assert.deepEqual(listed.map((entry) => [entry.dir, entry.paper, entry.images]), [["Blanch et al 2026", "Blanch et al 2026", 3]]);
+	// History list: folder, paper, copies, image count; delete only listed folders.
+	const listed = listNoteEntries(store).find((entry) => entry.dir === dir)!;
+	assert.deepEqual([listed.paper, listed.bases, listed.images], ["Blanch et al 2026", [paper.base, "Blanch et al 2026"], 3]);
 	assert.equal(noteFolderByDir(store, ".."), null);
 	assert.equal(noteFolderByDir(store, "../notes"), null);
 	assert.equal(deletePaperNote(store, "nope"), false);
-	assert.equal(deletePaperNote(store, "Blanch et al 2026"), true);
-	assert.deepEqual(listNoteEntries(store), []);
-
-	// Unsafe base names get a cleaned folder name plus a hash.
-	assert.equal(noteDirName("plain name (2024)"), "plain name (2024)");
-	assert.match(noteDirName("a/b:c"), /^a_b_c-[0-9a-f]{8}$/);
-	assert.notEqual(noteDirName("a/b"), noteDirName("a:b"));
+	assert.equal(deletePaperNote(store, dir), true);
+	// With its note gone and nothing else in it, the paper folder goes too.
+	assert.ok(!existsSync(join(store, "papers", dir)));
+	assert.deepEqual(listNoteEntries(store).map((entry) => entry.dir).sort(), [`${dir}_2`, "scan_3"]);
 } finally {
 	rmSync(store, { recursive: true, force: true });
 }

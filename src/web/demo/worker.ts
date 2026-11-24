@@ -95,8 +95,8 @@ export async function startDemoServer(basePath: string): Promise<WebServer> {
 	const paper: LibraryPaper = { file: pdfPath, base: example.paper.base, key: example.paper.key, entry: example.paper.entry };
 	const library: LibraryMatch = { matched: [paper], unmatched: [], papersDir: PAPERS, dirs: [PAPERS] };
 	// The library list reads the index file for "indexed" and the keywords.
-	mkdirSync(`${STORE}/lit-synthesis/index`, { recursive: true });
-	writeFileSync(`${STORE}/lit-synthesis/index/${paper.base}.json`, JSON.stringify(example.index));
+	mkdirSync(`${STORE}/system/index`, { recursive: true });
+	writeFileSync(`${STORE}/system/index/${paper.base}.json`, JSON.stringify(example.index));
 
 	return startWebServer({
 		provider: demoProvider(),

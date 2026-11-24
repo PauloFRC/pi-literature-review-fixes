@@ -38,6 +38,7 @@ import { renderChatDigest, renderReportDigest } from "../src/digest.ts";
 import { createBackend, type LlmBackend } from "../src/llm.ts";
 import { checkEmbedModel, type DoctorState, pullEmbedModel } from "../src/doctor.ts";
 import { outputRoot, synthReportName, writeRunOutputs } from "../src/output.ts";
+import { LEGACY_REPORTS_DIR, paperReportPath } from "../src/workfolder.ts";
 import { loadRounds, readCurrentScope, realProtocolDeps, writeCurrentScope } from "../src/protocol.ts";
 import { localPdfHref, renderSynthReportHtml } from "../src/render.ts";
 import { piModelBackend } from "./pi-model.ts";
@@ -1033,7 +1034,7 @@ async function runReportWithUi(
 		if (saveHtml) {
 			try {
 				const written = writeRunOutputs(
-					renderSynthReportHtml(result), result, undefined, "lit-synthesis", synthReportName(result.papers));
+					renderSynthReportHtml(result), result, paperReportPath(outputRoot(), { papers: result.papers, wholeLibrary: result.scope.library, generated: result.generated }, synthReportName(result.papers) || result.question || "output"), LEGACY_REPORTS_DIR, synthReportName(result.papers));
 				htmlPath = written.htmlPath;
 				diagnostics.push(`wrote HTML report to ${written.htmlPath} and JSON copy to ${written.jsonPath}`);
 			} catch (error) {

@@ -31,11 +31,13 @@ import { CODE_SEARCHERS } from "./codesearch.ts";
 import { parseGroupTerms } from "./intake.ts";
 import { writeNetworkPage } from "./network.ts";
 import { outputRoot, synthReportName, writeRunOutputs } from "./output.ts";
+import { LEGACY_REPORTS_DIR, paperReportPath } from "./workfolder.ts";
 import { readCurrentScope } from "./protocol.ts";
 import { resolvePiSessionId } from "./pisession.ts";
 import type { ResultFilters, SortKey } from "./pipeline.ts";
 import { renderHtml, renderPaperChatReportHtml, renderSynthReportHtml } from "./render.ts";
 import { warn } from "./types.ts";
+import { storePlaces } from "./store.ts";
 
 interface CliArgs {
 	query: string;
@@ -380,7 +382,7 @@ if (process.argv[2] === "synthesis") {
 			question: question.trim() || undefined,
 			paper, session, model, embedModel, language, reindex, onWarn: warn,
 		});
-		const written = writeRunOutputs(renderPaperChatReportHtml(result), result, htmlArg || undefined, "lit-synthesis");
+		const written = writeRunOutputs(renderPaperChatReportHtml(result), result, htmlArg || paperReportPath(outputRoot(), { papers: [result.paper], generated: result.generated }, result.question || "output"), LEGACY_REPORTS_DIR);
 		warn(`wrote HTML report to ${written.htmlPath}`);
 		warn(`wrote JSON copy to ${written.jsonPath}`);
 		process.stdout.write(`${renderChatReportDigest(result, written.htmlPath)}\n`);
@@ -412,7 +414,7 @@ if (process.argv[2] === "synthesis") {
 			onProgress: warn,
 		});
 		const written = writeRunOutputs(
-			renderSynthReportHtml(result), result, htmlArg || undefined, "lit-synthesis", synthReportName(result.papers));
+			renderSynthReportHtml(result), result, htmlArg || paperReportPath(outputRoot(), { papers: result.papers, wholeLibrary: result.scope.library, generated: result.generated }, synthReportName(result.papers) || result.question || "output"), LEGACY_REPORTS_DIR, synthReportName(result.papers));
 		warn(`wrote HTML report to ${written.htmlPath}`);
 		warn(`wrote JSON copy to ${written.jsonPath}`);
 		process.stdout.write(`${renderReportDigest(result, written.htmlPath)}\n`);
@@ -480,7 +482,7 @@ if (process.argv[2] === "index") {
 	}
 	const cfg = llmConfig();
 	const backend = createBackend(cfg);
-	const indexDir = join(root, "lit-synthesis", "index");
+	const indexDir = storePlaces(root).index;
 	mkdirSync(indexDir, { recursive: true });
 	const deps = realCorpusDeps((texts, signal) => backend.embed(texts, signal));
 	const { indexes, failures } = await ensureIndexed(matched, indexDir, cfg.embedModel, deps, {

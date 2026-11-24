@@ -17,8 +17,9 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { MARIMO_VERSION, marimoConfig } from "../notebook.ts";
+import { storePlaces } from "../store.ts";
 
 /** The extra marimo needs for its chat (not in a plain install). */
 export const MARIMO_AI_EXTRA = "pydantic-ai-slim[openai]>=2.34,<3";
@@ -118,13 +119,16 @@ export function hiddenPaths(home = homedir()): { dirs: string[]; files: string[]
 
 /** bubblewrap's arguments: the whole disk read-only, secrets and the store
  * hidden, only the notebook folder, marimo's config folder and uv's
- * folders writable, own process namespace (ending bwrap ends everything). */
-export function sandboxArgs(input: { folder: string; configDir: string; store: string; uv: string[]; hidden: { dirs: string[]; files: string[] } }): string[] {
+ * folders writable, own process namespace (ending bwrap ends everything).
+ * `around` (the paper's or collection's folder the notebooks live in) is
+ * shown read-only: its notes, chats and reports can be read, not changed. */
+export function sandboxArgs(input: { folder: string; around?: string; configDir: string; store: string; uv: string[]; hidden: { dirs: string[]; files: string[] } }): string[] {
 	const args = ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"];
 	for (const dir of input.hidden.dirs) args.push("--tmpfs", dir);
 	for (const file of input.hidden.files) args.push("--ro-bind", "/dev/null", file);
 	args.push("--tmpfs", input.store);
 	for (const dir of input.uv) args.push("--bind", dir, dir);
+	if (input.around) args.push("--ro-bind", input.around, input.around);
 	args.push("--bind", input.folder, input.folder, "--bind", input.configDir, input.configDir);
 	args.push("--unshare-pid", "--die-with-parent", "--chdir", input.folder);
 	return args;
@@ -186,6 +190,11 @@ export interface MarimoManagerOptions {
 
 export class MarimoManager {
 	private readonly sessions = new Map<string, MarimoSession>();
+
+	/** Is any notebook running? */
+	anyRunning(): boolean {
+		return this.sessions.size > 0;
+	}
 	private readonly timer: NodeJS.Timeout;
 	private readonly options: MarimoManagerOptions;
 
@@ -193,6 +202,14 @@ export class MarimoManager {
 		this.options = options;
 		this.timer = setInterval(() => this.reapIdle(), 60_000);
 		this.timer.unref();
+	}
+
+	/** The paper or collection folder a notebook folder lies in: the
+	 * folder above it, when that is a folder of papers/ or collections/. */
+	private around(folder: string): string | undefined {
+		const above = dirname(folder);
+		const places = storePlaces(this.options.store);
+		return dirname(above) === places.papers || dirname(above) === places.collections ? above : undefined;
 	}
 
 	private id(folder: string, file: string): string {
@@ -250,7 +267,7 @@ export class MarimoManager {
 		const key = randomBytes(18).toString("hex");
 		const token = randomBytes(18).toString("hex");
 		const port = await freePort();
-		const configDir = join(this.options.store, "marimo", key);
+		const configDir = join(storePlaces(this.options.store).marimo, key);
 		mkdirSync(join(configDir, "marimo"), { recursive: true });
 		const cssFile = join(configDir, "marimo", "pi-literature-review.css");
 		writeFileSync(cssFile, MARIMO_CSS);
@@ -269,7 +286,7 @@ export class MarimoManager {
 			env.XDG_STATE_HOME = "/tmp/state";
 			env.MPLCONFIGDIR = "/tmp/matplotlib";
 			command = "bwrap";
-			args = [...sandboxArgs({ folder, configDir, store: this.options.store, uv: await uvFolders(), hidden: hiddenPaths() }), "uvx", ...marimoArgs(file, port, token)];
+			args = [...sandboxArgs({ folder, around: this.around(folder), configDir, store: this.options.store, uv: await uvFolders(), hidden: hiddenPaths() }), "uvx", ...marimoArgs(file, port, token)];
 		} else {
 			env.XDG_STATE_HOME = join(configDir, "state");
 			env.MPLCONFIGDIR = join(configDir, "matplotlib");
@@ -326,7 +343,7 @@ export class MarimoManager {
 
 	private cleanup(session: MarimoSession): void {
 		try {
-			rmSync(join(this.options.store, "marimo", session.key), { recursive: true, force: true });
+			rmSync(join(storePlaces(this.options.store).marimo, session.key), { recursive: true, force: true });
 		} catch {
 			// best effort
 		}

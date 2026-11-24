@@ -68,8 +68,9 @@ Which unit runs on which role: [Synthesis -> Models](synthesis.md#models).
 | `lastDownloadDir` | -- | Folder of the last download, preselected next time. |
 | `ignoredFolders` | -- | Legacy places (`lit-selection/`, loose PDFs in the working directory) taken out of the library. |
 | -- | `PI_LITERATURE_REVIEW_HOME` | Moves the store (default: the config file's folder; `.` = the working directory). |
-| -- | `PI_LITERATURE_REVIEW_HISTORY` | Folder of the browser's conversation history. Default `history/` next to the config file. |
-| -- | `PI_LITERATURE_REVIEW_BLOCK_CACHE` | File of the saved keyword blocks. Default `keyword-blocks.json` next to the config file. |
+| -- | `PI_LITERATURE_REVIEW_HISTORY` | Folder of the conversations of searches. Default `searches/chats/` next to the config file. |
+| `workHome` | `PI_LITERATURE_REVIEW_WORK_HOME` | Folder that holds `papers/` and `collections/` when they are not in the store (Settings moves them). |
+| -- | `PI_LITERATURE_REVIEW_BLOCK_CACHE` | File of the saved keyword blocks. Default `system/keyword-blocks.json` next to the config file. |
 
 ## Where files live
 
@@ -79,18 +80,23 @@ The same for terminal and browser.
 
 | Path | Content |
 |---|---|
-| `lit-search/` | Search runs: JSON, HTML, `network.html`, list reports, PRISMA diagrams |
-| `lit-synthesis/` | Reports, `index/`, `protocols/` |
-| `meta/` | Metadata twin of every PDF, named by a hash of its path |
+| `papers/<paper>/` | One folder per paper: `notes/`, `notebooks/`, `chats/`, `reports/`, `paper.json`, `paper.txt` ([web](web.md#notepad-per-paper)) |
+| `collections/<name>/` | The same parts for several papers together; `library/` for the whole library, `folder_<name>/` for a library folder ticked as a whole |
+| `searches/` | Search runs: JSON, HTML, `network.html`, list reports, PRISMA diagrams; `chats/` holds the conversations of searches |
 | `inbox/` | PDFs dropped onto the browser page |
+| `system/` | Files the program keeps for itself: `index/` (one index file per PDF), `meta/` (metadata twin of every PDF, named by a hash of its path), `protocols/`, `marimo/` (config per running notebook), `keyword-blocks.json`, `migration.log`, `old-layout/` |
 
-**Next to the config file** (do not move with `PI_LITERATURE_REVIEW_HOME`): `config.json`, `history/`, `keyword-blocks.json`.
+`papers/` and `collections/` can be kept in another folder: Settings, **Papers & collections**, **Move ...** (config `workHome`). They are copied, compared by number of files and bytes, and only then removed at the old place. Not into a PDF folder of the library, not while a job or a notebook runs.
+
+**Next to the config file** (do not move with `PI_LITERATURE_REVIEW_HOME`): `config.json`, `searches/chats/`, `system/keyword-blocks.json`.
+
+**Folders of the layout before this one** (`lit-search/`, `lit-synthesis/index/` and `protocols/`, `meta/`, `marimo/`, `history/`, `keyword-blocks.json`, `notes/`, `notebooks/`) move to their new places at the first start: renamed where a rename does it, notes and notebooks copied and the old folders set aside under `system/old-layout/`. Nothing is deleted; `system/migration.log` lists what went where.
 
 **Your PDF folders** (`pdfFolders`):
 
 - Any folders, read recursively (own folders, Zotero `storage/`, Citavi attachments).
 - Hidden folders skipped, links not followed. Caps: 8 levels deep, 50,000 entries per folder.
-- Nothing is written into them; metadata lives in `meta/`.
+- Nothing is written into them; metadata lives in `system/meta/`.
 
 **Downloads** go to a folder chosen on every run (browser: download window; terminal: `/lit-selection` folder question). The folder becomes a PDF folder.
 

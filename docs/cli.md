@@ -30,8 +30,9 @@ The stage engines run standalone with Node.js 22.19 or newer. No Pi, no agent mo
 
 - **Store:** the config folder, `~/.config/pi-literature-review/` (Windows: `%APPDATA%\pi-literature-review\`), see [Configuration](configuration.md#where-files-live)
 - **`PI_LITERATURE_REVIEW_HOME`:** moves the store; `.` = the working directory
-- **Search runs:** `<store>/lit-search/`
-- **Reports, protocols, index:** `<store>/lit-synthesis/`
+- **Search runs:** `<store>/searches/`
+- **Reports:** `<store>/papers/<paper>/reports/` or `<store>/collections/<name>/reports/`
+- **Protocols, index:** `<store>/system/protocols/`, `<store>/system/index/`
 - **PDFs:** read from your PDF folders; downloads go to the last download folder, else `<store>/lit-selection/`
 
 ## Search
@@ -58,7 +59,7 @@ node src/cli.ts "<query>" [-n PER_SOURCE] [-s SOURCES] [-g "a,b;c,d"]
 | `--verified-only` | Keep records with a verified DOI or arXiv ID only |
 | `--sort cites\|year` | Sort order of the results |
 | `--no-enrich` | Skip the enrichment step (abstracts, citations, access, code/data links) |
-| `--html [FILE]` | Write the HTML report, its JSON copy and `network.html`. Without FILE: `<store>/lit-search/<date>_<query>.html`. |
+| `--html [FILE]` | Write the HTML report, its JSON copy and `network.html`. Without FILE: `<store>/searches/<date>_<query>.html`. |
 | `--digest` | Print the agent-facing digest instead of the JSON payload |
 | `--snowball IDS` | Citation searching from these seed papers (comma list of DOIs / arXiv IDs): their references and the works citing them, from OpenAlex. `--snowball-direction both\|back\|forward` (default both). |
 | `--code LIST` | Code-first sources: `hf-papers`, `github-readme`, `awesome-lists`, `gee-github`, `datacite-software`, `web-search` (needs `searxngUrl` or `exaApiKey`). Repositories are searched first, the papers they cite resolved at arXiv and OpenAlex. Adds up to ~40 s. `awesome-lists` reads the topics of [`codeListTopics`](configuration.md#keys-and-contact-data). |
@@ -124,8 +125,8 @@ node src/cli.ts synthesis --session-report [--paper <file.pdf>] ["<focus>"] [--s
 
 | Mode | Output |
 |---|---|
-| `"<question>"` | One grounded answer about one paper, printed to stdout. Recorded in `<store>/lit-synthesis/protocols/`. |
-| `--report` | Composable report: summaries, detail questions, optional review. Writes `<store>/lit-synthesis/<date>_synthesis_report_<authors>.html` and its JSON copy. |
+| `"<question>"` | One grounded answer about one paper, printed to stdout. Recorded in `<store>/system/protocols/`. |
+| `--report` | Composable report: summaries, detail questions, optional review. Writes `<date>_synthesis_report_<authors>.html` and its JSON copy into the `reports/` part of the papers' folder. |
 | `--session-report` | Grounded summary of one Pi session's chat rounds |
 
 | Flag | Meaning |
@@ -144,7 +145,7 @@ node src/cli.ts synthesis --session-report [--paper <file.pdf>] ["<focus>"] [--s
 | `--language L` | Language of the generated text |
 | `--ui-language de\|en` | Language of the report's fixed labels |
 | `--reindex` | Rebuild the embedding index first |
-| `--html [FILE]` | Report path. Without FILE: the default name in `<store>/lit-synthesis/`. |
+| `--html [FILE]` | Report path. Without FILE: the default name in the papers' `reports/` folder. |
 | `--digest` | Print the agent-facing digest |
 
 - **Report scope order:** `--all`, `--papers`, `--paper`, then the session's sticky scope. No scope = exit with usage.
@@ -161,4 +162,4 @@ node src/cli.ts index [--reindex]      # match the library, update the embedding
 
 - **`llm-check`:** exits 1 with the server's message when a model is unreachable
 - **`extract`:** exits 1 when the PDF has no usable text layer (likely scanned)
-- **`index`:** reads the whole library (PDF folders, inbox, legacy places). Unmatched PDFs get an adoption attempt first (identifier from the PDF text, verified lookup). The index lands in `<store>/lit-synthesis/index/`.
+- **`index`:** reads the whole library (PDF folders, inbox, legacy places). Unmatched PDFs get an adoption attempt first (identifier from the PDF text, verified lookup). The index lands in `<store>/system/index/`.

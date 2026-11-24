@@ -20,7 +20,7 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync , renameSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
@@ -82,7 +82,7 @@ import { htmlPathFor, jsonPathFor, outputRoot, synthReportName, writeRunOutputs 
 import { sameAuthorName, sanitizeTermGroups } from "../pipeline.ts";
 import type { ModelProvider, ProviderStatus } from "../provider.ts";
 import { type BlockMode, blockCachePath, blockCacheSize, cachedBlocks, clearBlockCache, saveBlocks } from "./blockcache.ts";
-import { clearConversations, conversationFiles, deleteConversation, historyDir, listConversations, loadConversation, newConversationId, saveConversation } from "./history.ts";
+import { clearConversationsIn, conversationFiles, deleteConversationIn, historyDir, listConversations, listConversationsIn, loadConversationIn, newConversationId, saveConversationAt, type StoredConversation } from "./history.ts";
 import { candidatesFromRecords, type CandidateRecord } from "../pick.ts";
 import { parseSocialReply, SOCIAL_SYSTEM, socialCandidate, STEP_ACCEPTS } from "./help.ts";
 import { describeFilters, prismaSvgFor, renderHtml, searchLabel, renderPaperChatReportHtml, renderSynthReportHtml, webPdfHref } from "../render.ts";
@@ -120,14 +120,18 @@ import {
 import { Indexer } from "./indexer.ts";
 import { type NoteBackground, NOTE_BACKGROUNDS } from "../notemd.ts";
 import { checkCorrection, PROOFREAD_MAX_CHARS, PROOFREAD_TIMEOUT_MS, type ProofreadMode, proofreadPrompt, systemFor } from "./proofread.ts";
-import { NOTE_IMAGE_DIR, NOTE_IMAGE_MAX_BYTES, NOTE_MAX_BYTES, NOTES_FILE, collectionNoteHome, deleteNoteIn, deletePaperNote, exportNoteIn, listNoteEntries, noteImageCount, notesRoot, notedBases, noteImagePath, type NoteHome, type PaperRef, paperNoteHome, readNote, readNoteIn, saveNoteImageIn, writeNoteIn } from "../notes.ts";
-import { type Collection, cleanMembers, COLLECTION_FILE, COLLECTION_NOTEBOOK_DIR, collectionDir, collectionKey, collectionsRoot, createCollection, deleteCollection, isCollectionKey, type LiveLibrary, listCollections, readCollection, updateCollection } from "../collections.ts";
-import { FILE_TYPES, indexSummary, listLibrary, listReports, listSearchRuns, listSessions, pdfFile, readRunPayload, safeName, searchCandidates, stageFile, stageOf } from "./files.ts";
+import { NOTE_IMAGE_DIR, NOTE_IMAGE_MAX_BYTES, NOTE_MAX_BYTES, NOTES_FILE, collectionNoteHome, deleteNoteIn, deletePaperNote, exportNoteIn, listNoteEntries, noteImageCount, notedBases, noteImagePath, type NoteHome, type PaperRef, paperNoteHome, readNote, readNoteIn, saveNoteImageIn, writeNoteIn } from "../notes.ts";
+import { type Collection, cleanMembers, COLLECTION_FILE, COLLECTION_MAX_PAPERS, COLLECTION_NOTEBOOK_DIR, collectionDir, collectionIdOfFolder, collectionKey, collectionsRoot, createCollection, deleteCollection, isCollectionKey, type LiveLibrary, listCollections, readCollection, renameCollection, updateCollection } from "../collections.ts";
+import { FILE_TYPES, indexSummary, listLibrary, listReports, listSearchRuns, reportDirs, reportFile, listSessions, pdfFile, readRunPayload, safeName, searchCandidates, stageFile, stageOf } from "./files.ts";
 import { applyCardFilters, cardRows, describeCardFilters, hasCardFilters, parseCardFilters } from "./results.ts";
 import { revealFolder } from "./open.ts";
 import { checkTools, MarimoManager, openTerminal, uvPython } from "./marimo.ts";
 import { modelsList, relayChat, relayModelNames, sendRelayError } from "./nbrelay.ts";
-import { notebookBases, deleteNotebookFolder, listNotebookEntries, notebookFolderByDir, AGENTS_FILE, AGENTS_PARTS, type AgentsPart, agentsMarkdown, chosenPackages, collectionAgentsMarkdown, collectionHeadMarkdown, collectionMethodsText, collectionStem, ensureNotebookDir, findNotebookDir, headMarkdown, type HeadSection, isNotebookName, listNotebooks, methodsSystemText, nextNotebookName, notebookFolderBase, notebooksRoot, notebookStem, type NotebookPaper, PACKAGE_CHOICES, readLlmContext, setupNames, starterNotebookOf, withHeadMarkdown, writeLlmContext, type HeadFacts } from "../notebook.ts";
+import { notebookBases, deleteNotebookFolder, listNotebookEntries, notebookFolderByDir, AGENTS_FILE, AGENTS_PARTS, type AgentsPart, agentsMarkdown, chosenPackages, collectionAgentsMarkdown, collectionHeadMarkdown, collectionMethodsText, collectionStem, ensureNotebookDir, findNotebookDir, headMarkdown, type HeadSection, isNotebookName, listNotebooks, methodsSystemText, nextNotebookName, notebookFolderBase, notebookFolderBases, notebooksIn, notebookStem, type NotebookPaper, PACKAGE_CHOICES, readLlmContext, setupNames, starterNotebookOf, withHeadMarkdown, writeLlmContext, type HeadFacts } from "../notebook.ts";
+import { CHATS_PART, collectionFolderName, ensurePaperDir, findPaperDir, folderCollectionName, paperDirs, NOTES_PART, REPORTS_PART, setWorkHome, storePlaces, workHome, writePaperText } from "../store.ts";
+import { moveWorkFolders } from "../layout.ts";
+import { migrateStore } from "../migrate.ts";
+import { collectionForPapers, libraryWorkFolder, reportPathIn as newReportPath } from "../workfolder.ts";
 import { type PaperOutline, paperOutline } from "../outline.ts";
 import { notebookModel, notebookSandbox } from "../config.ts";
 import { intakeFromForm, QUERY_BLOCK_MAX, QUERY_BLOCK_MIN, type SearchForm } from "./intake.ts";
@@ -143,10 +147,11 @@ export interface WebDeps {
 	matchLibrary: (root: string) => LibraryMatch;
 	ensureIndexed: (papers: LibraryPaper[], indexDir: string, embedModel: string, embed: (texts: string[], signal?: AbortSignal) => Promise<number[][]>, options: { force?: boolean; onProgress: (message: string) => void; signal: AbortSignal }) => Promise<{ indexed: number; failures: Array<{ file: string; reason: string }> }>;
 	runReport: (options: ReportOptions, deps?: ChatDeps) => Promise<SynthReport>;
-	writeReport: (report: SynthReport) => { htmlPath: string; jsonPath: string };
+	/** `htmlPath` names the file; without it the default place is used. */
+	writeReport: (report: SynthReport, htmlPath?: string) => { htmlPath: string; jsonPath: string };
 	runRound: (options: ChatOptions, deps?: ChatDeps) => Promise<ChatAnswer>;
 	runChatReport: (options: ChatReportOptions, deps?: ChatDeps) => Promise<ChatReport>;
-	writeChatReport: (report: ChatReport) => { htmlPath: string; jsonPath: string };
+	writeChatReport: (report: ChatReport, htmlPath?: string) => { htmlPath: string; jsonPath: string };
 	journalFacets: (query: string, limit: number, scope: FacetScope) => Promise<FacetPage>;
 	journalScores: (ids: string[]) => Promise<Map<string, number>>;
 	authorFacets: (query: string, limit: number, scope: FacetScope) => Promise<FacetPage>;
@@ -297,10 +302,10 @@ export function realWebDeps(): WebDeps {
 			return { indexed: indexes.length, failures };
 		},
 		runReport,
-		writeReport: (report) => writeRunOutputs(renderSynthReportHtml(report), report, undefined, "lit-synthesis", synthReportName(report.papers)),
+		writeReport: (report, htmlPath) => writeRunOutputs(renderSynthReportHtml(report), report, htmlPath, "lit-synthesis", synthReportName(report.papers)),
 		runRound,
 		runChatReport,
-		writeChatReport: (report) => writeRunOutputs(renderPaperChatReportHtml(report), report, undefined, "lit-synthesis"),
+		writeChatReport: (report, htmlPath) => writeRunOutputs(renderPaperChatReportHtml(report), report, htmlPath, "lit-synthesis"),
 		journalFacets,
 		journalScores: (ids) => fetchJournalScores(ids, () => {}),
 		authorFacets,
@@ -519,7 +524,8 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 	};
 	const fileUrl = (htmlPath: string): string => {
 		const name = htmlPath.split(/[\\/]/).pop() ?? "";
-		const stage = htmlPath.includes(`${join(root, "lit-synthesis")}`) ? "lit-synthesis" : "lit-search";
+		// Paper reports keep their address whichever report folder holds them.
+		const stage = htmlPath.includes(`${join(root, "lit-synthesis")}`) || basename(dirname(htmlPath)) === REPORTS_PART ? "lit-synthesis" : "lit-search";
 		return `${basePath}/files/${stage}/${encodeURIComponent(name)}`;
 	};
 
@@ -564,7 +570,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 	/* Background indexing: every PDF of the library without an index gets
 	 * one, while no chat or report runs; progress goes to the page as SSE
 	 * event "index" and into GET /api/library. */
-	const indexDir = join(root, "lit-synthesis", "index");
+	const indexDir = storePlaces(root).index;
 	/** A job that reads or writes indexes (the background pass waits for it). */
 	const readsIndexes = (): boolean => jobs.snapshot().running.some((job) => job.kind === "chat" || job.kind === "report" || job.kind === "chat-report" || job.kind === "index" || job.kind === "selection");
 	const indexer = new Indexer({
@@ -836,6 +842,11 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 	 * German summaries with answers in the question's language). */
 	const WEB_REPORT_LANGUAGE = "English";
 
+	/** The file of a new report in the reports/ part of a work folder;
+	 * undefined without a folder (the default place is used then). */
+	const reportPathIn = (folder: string | null, generated: string, name: string): string | undefined =>
+		(folder ? newReportPath(root, folder, generated, name) : undefined);
+
 	/** `answered`: chat answers for reuse -- only from the conversation's own
 	 * state (the dialog effect), never from a request body, so every
 	 * citation in a report still comes from the engine. */
@@ -861,7 +872,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 				explainModel: wiring.explainModel, reviewModel: wiring.reviewModel,
 				onWarn: log, onProgress: log, signal,
 			}, { backend: wiring.backend });
-			const written = deps.writeReport(report);
+			const written = deps.writeReport(report, reportPathIn(workFolderOf(papers, typeof body.scopeLabel === "string" ? body.scopeLabel : undefined), report.generated, synthReportName(report.papers) || report.question || "output"));
 			log(`written ${written.htmlPath}`);
 			const name = (written.htmlPath.split(/[\\/]/).pop() ?? "").replace(/\.html$/i, "");
 			return {
@@ -992,12 +1003,155 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 		const label = paper ? paperShortLabel(paper) : null;
 		return label ? { ...state, answers: { ...a, paperLabel: label } } : state;
 	};
+	/* ---- where the work on papers is kept (store.ts): one folder per
+	 * paper, one per set of several papers (a collection) ---- */
+
+	/** The collection of exactly these library papers, made when there is
+	 * none yet (named after its papers' first authors and years). */
+	/** The library's papers, read at most once in three seconds (a
+	 * conversation is saved after every change; the start moves many). */
+	let libraryMemo: { at: number; papers: ReturnType<typeof listLibrary>["papers"] } | null = null;
+	const libraryNow = () => {
+		if (!libraryMemo || Date.now() - libraryMemo.at > 3_000) libraryMemo = { at: Date.now(), papers: listLibrary(root, cwd, deps.matchLibrary(root)).papers };
+		return libraryMemo.papers;
+	};
+	const collectionForBases = (bases: string[], made = new Date()): Collection | null => {
+		const papers = libraryNow();
+		const byBase = new Map(papers.map((paper) => [paper.base, paper]));
+		const doiOf = (paper: { doi?: string; arxiv_id?: string }) => paper.doi || (paper.arxiv_id ? `10.48550/arxiv.${paper.arxiv_id}` : "");
+		const byDoi = new Map<string, string>();
+		for (const paper of papers) if (doiOf(paper)) byDoi.set(doiOf(paper).toLowerCase(), paper.base);
+		const members = bases.map((base) => byBase.get(base)).filter((paper) => paper !== undefined).map((paper) => ({ base: paper.base, doi: doiOf(paper), title: paper.title ?? "", authors: paper.authors ?? [], year: paper.year ?? null }));
+		return collectionForPapers(root, members, made, { bases: new Set(byBase.keys()), byDoi });
+	};
+	/** paper.txt of a paper folder, from the index of this copy of the PDF
+	 * (written when missing or older than the index). */
+	const paperTextIn = (folder: string, base: string): void => {
+		writePaperText(folder, join(storePlaces(root).index, `${base}.json`));
+	};
+	/** The page's name for ticked papers when it is no folder's name. */
+	const COUNT_LABEL = /^\d+ (folder|paper)s?(, \d+ papers?)?$/;
+	/** The folder the work on a scope is kept in: a paper's folder, the
+	 * folder of a library folder ticked as a whole (its name is the scope
+	 * label), a collection's folder, or the one folder of the whole
+	 * library. Null when the papers are not in the library (any more). */
+	const workFolderOf = (scope: string[] | "library" | undefined, label?: string, made?: Date): string | null => {
+		const places = storePlaces(root);
+		if (scope === "library" || scope === undefined) return libraryWorkFolder(root);
+		if (!scope.length) return null;
+		if (scope.length === 1) {
+			const entry = libraryNow().find((paper) => paper.base === scope[0]);
+			if (!entry) return null;
+			const folder = join(places.papers, ensurePaperDir(root, { base: entry.base, doi: entry.doi || (entry.arxiv_id ? `10.48550/arxiv.${entry.arxiv_id}` : ""), title: entry.title ?? "", authors: entry.authors ?? [], year: entry.year ?? null, file: entry.file }));
+			paperTextIn(folder, entry.base);
+			return folder;
+		}
+		if (label && !COUNT_LABEL.test(label)) return join(places.collections, folderCollectionName(label));
+		const collection = collectionForBases(scope, made);
+		return collection ? collectionDir(root, collection.id) : null;
+	};
+	/** The work folder per scope, looked up once per scope (a conversation
+	 * is saved after every change). */
+	const workFolderCache = new Map<string, string | null>();
+	const cachedWorkFolder = (scope: string[] | "library" | undefined, label?: string): string | null => {
+		// A paper's or collection's folder is looked up in the library;
+		// the other kinds are a name only.
+		if (!Array.isArray(scope) || scope.length < 1 || (scope.length > 1 && label && !COUNT_LABEL.test(label))) return workFolderOf(scope, label);
+		const key = JSON.stringify([scope, label ?? ""]);
+		const cached = workFolderCache.get(key);
+		if (cached && existsSync(cached)) return cached;
+		const folder = workFolderOf(scope, label);
+		if (folder) workFolderCache.set(key, folder);
+		return folder;
+	};
+	/** Where a conversation is saved: searches in the history folder, a
+	 * chat in the chats/ part of its papers' folder. */
+	const chatDirOf = (title: string, state: DialogState, made?: Date): string => {
+		if (title.startsWith("Search:")) return historyRoot;
+		let folder: string | null = null;
+		try {
+			folder = made ? workFolderOf(state.answers?.scope, state.answers?.scopeLabel, made) : cachedWorkFolder(state.answers?.scope, state.answers?.scopeLabel);
+		} catch { /* the history folder takes it */ }
+		return folder ? join(folder, CHATS_PART) : historyRoot;
+	};
+	/** Every folder that holds conversations. */
+	const chatDirs = (): string[] => {
+		const places = storePlaces(root);
+		const out = [historyRoot];
+		for (const parent of [places.papers, places.collections]) {
+			let names: string[] = [];
+			try { names = readdirSync(parent); } catch { /* none yet */ }
+			for (const name of names) if (existsSync(join(parent, name, CHATS_PART))) out.push(join(parent, name, CHATS_PART));
+		}
+		return out;
+	};
+	/** Chats and paper reports of the layout before papers/ go to their
+	 * papers' folder (moved, not copied: a file is in one place at any
+	 * time). Searches stay; so does what belongs to papers that left the
+	 * library, or to another data folder. */
+	const validDate = (iso: string): Date | undefined => {
+		const date = new Date(iso);
+		return Number.isNaN(date.getTime()) ? undefined : date;
+	};
+	const rehomeChatsAndReports = (): void => {
+		const lines: string[] = [];
+		const reportHome = new Map<string, string>();
+		for (const summary of listConversations(historyRoot).conversations) {
+			const entry = loadConversationIn([historyRoot], summary.id);
+			if (!entry || entry.root !== root || entry.title.startsWith("Search:")) continue;
+			// A collection made for an old chat carries the chat's day.
+			const dir = chatDirOf(entry.title, entry.dialog, validDate(entry.started));
+			if (dir === historyRoot) continue;
+			saveConversationAt(dir, entry, [historyRoot]);
+			lines.push(`history/${entry.id}.json -> ${dir}`);
+		}
+		// A report goes where the chat that wrote it lies.
+		for (const dir of chatDirs()) {
+			if (dir === historyRoot) continue;
+			for (const summary of listConversations(dir).conversations) if (summary.report) reportHome.set(summary.report.name.replace(/\.html?$/i, ""), dirname(dir));
+		}
+		const old = join(root, "lit-synthesis");
+		let names: string[] = [];
+		try { names = readdirSync(old); } catch { /* no reports of the old layout */ }
+		for (const file of names) {
+			if (!file.toLowerCase().endsWith(".json")) continue;
+			const name = file.slice(0, -5);
+			let payload: Record<string, unknown>;
+			try { payload = JSON.parse(readFileSync(join(old, file), "utf8")) as Record<string, unknown>; } catch { continue; }
+			if (typeof payload.generated !== "string") continue;
+			const one = typeof payload.paper === "string" ? payload.paper : payload.paper && typeof payload.paper === "object" ? String((payload.paper as { base?: unknown }).base ?? "") : "";
+			const bases = Array.isArray(payload.papers)
+				? payload.papers.map((paper) => (paper && typeof paper === "object" ? String((paper as { base?: unknown }).base ?? "") : "")).filter(Boolean)
+				: one ? [one.replace(/\.pdf$/i, "")] : [];
+			const folder = reportHome.get(name) ?? ((payload.scope as { library?: unknown } | undefined)?.library === true ? workFolderOf("library") : bases.length ? workFolderOf(bases, undefined, validDate(payload.generated)) : null);
+			if (!folder) continue;
+			const target = join(folder, REPORTS_PART);
+			if (existsSync(join(target, file)) || existsSync(join(target, `${name}.html`))) continue;
+			mkdirSync(target, { recursive: true });
+			if (existsSync(join(old, `${name}.html`))) renameSync(join(old, `${name}.html`), join(target, `${name}.html`));
+			renameSync(join(old, file), join(target, file));
+			lines.push(`lit-synthesis/${name} -> ${target}`);
+		}
+		// lit-synthesis/ goes once its last report has moved.
+		try {
+			if (existsSync(old) && !readdirSync(old).length) rmSync(old, { recursive: true });
+		} catch { /* it stays, empty */ }
+		if (!lines.length) return;
+		const system = storePlaces(root).system;
+		mkdirSync(system, { recursive: true });
+		const log = join(system, "migration.log");
+		const stamp = new Date().toISOString();
+		writeFileSync(log, (existsSync(log) ? readFileSync(log, "utf8") : "") + lines.map((line) => `${stamp}  ${line}\n`).join(""));
+	};
+	const saveEntry = (entry: StoredConversation): void => {
+		saveConversationAt(chatDirOf(entry.title, entry.dialog), entry, chatDirs());
+	};
 	const persistCurrent = (): void => {
 		dialog = labelOnePaper(dialog);
 		const title = conversationTitle(dialog);
 		if (title === null) return;
 		try {
-			saveConversation(historyRoot, { version: 1, id: currentId, started: dialogStarted, updated: new Date().toISOString(), ...(dialogComputed ? { computed: dialogComputed } : {}), root, chatSession, title, dialog });
+			saveEntry({ version: 1, id: currentId, started: dialogStarted, updated: new Date().toISOString(), ...(dialogComputed ? { computed: dialogComputed } : {}), root, chatSession, title, dialog });
 		} catch (error) {
 			if (saveFailureReported) return;
 			saveFailureReported = true;
@@ -1007,7 +1161,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 	/** Every saved conversation plus the current one, newest change first;
 	 * `here` = belongs to this data folder, `current` = the live one. */
 	const historyView = () => {
-		const { conversations, skipped } = listConversations(historyRoot);
+		const { conversations, skipped } = listConversationsIn(chatDirs());
 		const title = conversationTitle(dialog);
 		const live = title !== null && !conversations.some((entry) => entry.id === currentId)
 			? [{ id: currentId, title, started: dialogStarted, updated: new Date().toISOString(), ...(dialogComputed ? { computed: dialogComputed } : {}), root, steps: dialog.trail.length }]
@@ -1019,7 +1173,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 		// (a click writes a missing one); only for this data folder.
 		const written = (run: string | undefined, home: string) => {
 			if (!run) return undefined;
-			const has = (file: string) => existsSync(join(root, "lit-search", file)) || existsSync(join(home, "lit-search", file));
+			const has = (file: string) => Boolean(stageFile(root, "lit-search", file) || stageFile(home, "lit-search", file));
 			return { html: has(`${run}.html`), prisma: has(`${run}.prisma.svg`) };
 		};
 		return {
@@ -1039,7 +1193,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 	const dataRoots = (): string[] => {
 		const roots = [root];
 		for (const entry of listConversations(historyRoot).conversations) {
-			if (entry.root && !roots.includes(entry.root) && existsSync(join(entry.root, "lit-search"))) roots.push(entry.root);
+			if (entry.root && !roots.includes(entry.root) && (existsSync(join(entry.root, "lit-search")) || existsSync(storePlaces(entry.root).searches))) roots.push(entry.root);
 		}
 		return roots;
 	};
@@ -1070,7 +1224,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 		const title = conversationTitle(entry.dialog);
 		if (title === null) return;
 		try {
-			saveConversation(historyRoot, { version: 1, id, started: entry.started, updated: new Date().toISOString(), ...(entry.computed ? { computed: entry.computed } : {}), root, chatSession: entry.chatSession, title, dialog: entry.dialog });
+			saveEntry({ version: 1, id, started: entry.started, updated: new Date().toISOString(), ...(entry.computed ? { computed: entry.computed } : {}), root, chatSession: entry.chatSession, title, dialog: entry.dialog });
 		} catch {
 			// the open conversation reports save failures; a parked one stays in memory
 		}
@@ -1199,6 +1353,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 					started(startReportJob({
 						papers: effect.papers, questions: effect.questions, summary: effect.summary, detailMode: effect.detailMode, includeReview: effect.includeReview,
 						language: effect.language === "de" ? "German" : "English", uiLanguage: effect.language, session: sessionOf(),
+						scopeLabel: (owner === currentId ? dialog : parked.get(owner)?.dialog)?.answers?.scopeLabel,
 					}, effect.answered ?? [], effect.letters ?? {}));
 					return;
 				case "newChatSession":
@@ -1344,7 +1499,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 		const entry = papers.find((candidate) => candidate.base === base);
 		if (!entry) throw new HttpError(404, "this PDF is not in the library");
 		const doi = entry.doi || (entry.arxiv_id ? `10.48550/arxiv.${entry.arxiv_id}` : "");
-		return { paper: { base: entry.base, doi, title: entry.title ?? "" }, live: new Set(papers.map((candidate) => candidate.base)) };
+		return { paper: { base: entry.base, doi, title: entry.title ?? "", authors: entry.authors ?? [], year: entry.year ?? null, file: entry.file }, live: new Set(papers.map((candidate) => candidate.base)) };
 	};
 	/** The library as collections.ts sees it (bases, bases by DOI). */
 	const liveLibrary = (): LiveLibrary => {
@@ -1356,6 +1511,15 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 		}
 		return { bases: new Set(papers.map((paper) => paper.base)), byDoi };
 	};
+	/** These bases and every other copy of their papers in the library (a
+	 * paper's note and notebooks belong to all its copies). */
+	const withCopies = (bases: string[]): string[] => {
+		const papers = listLibrary(root, cwd, deps.matchLibrary(root)).papers;
+		const doiOf = (paper: { doi?: string; arxiv_id?: string }) => (paper.doi || (paper.arxiv_id ? `10.48550/arxiv.${paper.arxiv_id}` : "")).toLowerCase();
+		const wanted = new Set(bases);
+		const dois = new Set(papers.filter((paper) => wanted.has(paper.base)).map(doiOf).filter(Boolean));
+		return [...new Set([...bases, ...papers.filter((paper) => dois.has(doiOf(paper))).map((paper) => paper.base)])];
+	};
 	/** A collection by its key "@<id>" (404 when there is none). */
 	const collectionOf = (key: string): Collection => {
 		const collection = isCollectionKey(key) ? readCollection(root, key.slice(1), liveLibrary()) : null;
@@ -1365,8 +1529,9 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 	/** Where the note of a paper base or a collection key "@<id>" lives. */
 	const noteHome = (key: string): NoteHome => {
 		if (key.startsWith("@")) return collectionNoteHome(root, collectionOf(key));
-		const { paper, live } = notePaper(key);
-		return paperNoteHome(root, paper, live);
+		const paper = notePaper(key).paper;
+		const home = paperNoteHome(root, paper);
+		return { ...home, prepare: () => { home.prepare?.(); paperTextIn(dirname(home.folder), paper.base); } };
 	};
 	/** A collection's notebook folder (absolute; it may not exist yet). */
 	const collectionNotebookFolder = (collection: Collection): string => join(collectionDir(root, collection.id)!, COLLECTION_NOTEBOOK_DIR);
@@ -1379,7 +1544,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 			id: collection.id,
 			name: collection.name,
 			papers: collection.papers.map((paper) => paper.base),
-			notes: existsSync(join(folder, "notes.md")),
+			notes: existsSync(join(folder, NOTES_PART, NOTES_FILE)),
 			notebooks: listNotebooks(nbFolder).length,
 			created: collection.created,
 			updated: collection.updated,
@@ -1409,19 +1574,23 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 		return { papers, label };
 	};
 	const newestFirst = (entries: WorkEntry[]) => entries.sort((a, b) => b.updated.localeCompare(a.updated));
+	/** The copy of an entry's paper that is in the library now (the one the
+	 * entry was made with first), null when none is. */
+	const liveBase = (papers: Map<string, unknown>, entry: { paper: string; bases: string[] }): string | null =>
+		[entry.paper, ...entry.bases].find((base) => base && papers.has(base)) ?? null;
 	const noteEntries = (): WorkEntry[] => {
 		const { papers, label } = workLabels();
 		const out: WorkEntry[] = listNoteEntries(root).map((entry) => ({
 			key: entry.dir,
-			open: papers.has(entry.paper) ? entry.paper : null,
-			label: label(entry.paper, entry.title),
+			open: liveBase(papers, entry),
+			label: label(liveBase(papers, entry) ?? entry.paper, entry.title),
 			title: entry.title || entry.paper,
 			updated: entry.updated,
 			papers: entry.paper ? [entry.paper] : [],
 			images: entry.images,
 		}));
 		for (const collection of listCollections(root, liveLibrary())) {
-			const folder = collectionDir(root, collection.id)!;
+			const folder = join(collectionDir(root, collection.id)!, NOTES_PART);
 			let time: number;
 			try { time = statSync(join(folder, NOTES_FILE)).mtimeMs; } catch { continue; }
 			const key = collectionKey(collection.id);
@@ -1433,8 +1602,8 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 		const { papers, label } = workLabels();
 		const out: WorkEntry[] = listNotebookEntries(root).map((entry) => ({
 			key: entry.dir,
-			open: papers.has(entry.paper) ? entry.paper : null,
-			label: label(entry.paper, entry.title),
+			open: liveBase(papers, entry),
+			label: label(liveBase(papers, entry) ?? entry.paper, entry.title),
 			title: entry.title || entry.paper,
 			updated: entry.updated,
 			papers: entry.paper ? [entry.paper] : [],
@@ -1455,7 +1624,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 		if (key.startsWith("@")) {
 			if (!isCollectionKey(key)) return false;
 			const folder = collectionDir(root, key.slice(1));
-			return folder ? deleteNoteIn(folder) : false;
+			return folder ? deleteNoteIn(join(folder, NOTES_PART)) : false;
 		}
 		return deletePaperNote(root, key);
 	};
@@ -1469,6 +1638,12 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 		if (!folder) return false;
 		marimo.stopFolder(folder);
 		return deleteNotebookFolder(folder);
+	};
+	/** The folder name of a new collection: today and the first authors of
+	 * its papers, in the order chosen (store.ts collectionFolderName). */
+	const collectionFolderFor = (bases: string[]): string => {
+		const papers = new Map(listLibrary(root, cwd, deps.matchLibrary(root)).papers.map((paper) => [paper.base, paper]));
+		return collectionFolderName(new Date(), bases.map((base) => ({ base, authors: papers.get(base)?.authors ?? [] })));
 	};
 	/** Members from a request: library papers only, DOI and title from the library. */
 	const collectionMembers = (list: unknown): Array<{ base: string; doi?: string; title?: string }> => {
@@ -1506,11 +1681,11 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 		const entry = papers.find((candidate) => candidate.base === base);
 		if (!entry) throw new HttpError(404, "this PDF is not in the library");
 		const doi = entry.doi || (entry.arxiv_id ? `10.48550/arxiv.${entry.arxiv_id}` : "");
-		const paper: PaperRef = { base: entry.base, doi, title: entry.title ?? "" };
+		const paper: PaperRef = { base: entry.base, doi, title: entry.title ?? "", authors: entry.authors ?? [], year: entry.year ?? null, file: entry.file };
 		const live = new Set(papers.map((candidate) => candidate.base));
-		const dir = findNotebookDir(root, paper, live);
+		const dir = findNotebookDir(root, paper);
 		const nb: NotebookPaper = { base: entry.base, title: entry.title ?? "", authors: entry.authors ?? [], year: entry.year ?? null, doi, pdf: entry.file };
-		return { paper, live, nb, folder: dir ? join(notebooksRoot(root), dir) : null };
+		return { paper, live, nb, folder: dir ? notebooksIn(root, dir) : null };
 	};
 	/** What a notebook belongs to: one library paper (key = its base) or a
 	 * collection (key = "@<id>") with all its papers. */
@@ -1551,15 +1726,15 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 				head: async () => collectionHeadMarkdown(collection.name, await Promise.all(papers.map(async (paper) => ({ paper, facts: await headFacts(paper.doi) })))),
 			};
 		}
-		const { paper, live, nb, folder } = notebookPaper(key);
+		const { paper, nb, folder } = notebookPaper(key);
 		return {
 			key,
 			collection: null,
 			papers: [nb],
 			folder,
-			ensure: () => ensureNotebookDir(root, paper, live),
+			ensure: () => { const made = ensureNotebookDir(root, paper); paperTextIn(dirname(made), paper.base); return made; },
 			stem: notebookStem(nb),
-			note: () => readNote(root, paper, live)?.markdown ?? null,
+			note: () => readNote(root, paper)?.markdown ?? null,
 			head: async () => headMarkdown(nb, await headFacts(nb.doi)),
 		};
 	};
@@ -1611,16 +1786,18 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 	const methodsFor = async (folder: string): Promise<string> => {
 		const context = readLlmContext(folder);
 		if (!context || !context.methods) return "";
-		// A collection's notebook folder: <store>/collections/<id>/notebook.
+		// A collection's notebook folder: <store>/collections/<name>/notebooks.
 		if (dirname(dirname(folder)) === collectionsRoot(root) && basename(folder) === COLLECTION_NOTEBOOK_DIR) {
-			const id = basename(dirname(folder));
-			if (!existsSync(join(dirname(folder), COLLECTION_FILE)) || !context.papers) return "";
+			const id = collectionIdOfFolder(dirname(folder));
+			if (!id || !context.papers) return "";
 			const subject = notebookSubject(collectionKey(id));
 			const items = await Promise.all(subject.papers.map(async (paper) => ({ paper, sections: await savedSections(paper.pdf, context.papers!.find((entry) => entry.base === paper.base)?.sections ?? []) })));
 			return collectionMethodsText(subject.collection!.name, items);
 		}
 		if (!context.sections.length) return "";
-		const base = notebookFolderBase(folder);
+		// The copy the folder was made for, or another copy still in the library.
+		const inLibrary = new Set(listLibrary(root, cwd, deps.matchLibrary(root)).papers.map((paper) => paper.base));
+		const base = notebookFolderBases(folder).find((candidate) => inLibrary.has(candidate)) ?? notebookFolderBase(folder);
 		if (!base) return "";
 		const { nb } = notebookPaper(base);
 		return methodsSystemText(nb, await savedSections(nb.pdf, context.sections));
@@ -1726,10 +1903,12 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 				return;
 			}
 			const home = stage && name ? dataRoots().find((dir) => stageFile(dir, stage, name)) : undefined;
-			const file = stage && home ? stageFile(home, stage, name) : null;
-			if (!file || !stage || !home) throw new HttpError(404, "no such file");
+			// A paper report lies in the reports/ part of its papers' folder.
+			const file = stage && home ? stageFile(home, stage, name) : stage === "lit-synthesis" && name ? reportFile(root, name) : null;
+			if (!file || !stage) throw new HttpError(404, "no such file");
 			if (stage === "lit-synthesis" && name.toLowerCase().endsWith(".html")) {
-				const sidecar = stageFile(home, stage, name.replace(/\.html?$/i, ".json"));
+				const beside = file.replace(/\.html?$/i, ".json");
+				const sidecar = existsSync(beside) ? beside : null;
 				const rendered = sidecar ? renderSynthesisPage(sidecar) : null;
 				if (rendered !== null) {
 					res.writeHead(200, { "content-type": FILE_TYPES.html, "cache-control": "no-store" });
@@ -1893,7 +2072,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 				throw new HttpError(400, errorMessage(error));
 			}
 		}
-		if (route === "GET /api/notes/list") return json(res, 200, { bases: notedBases(root) });
+		if (route === "GET /api/notes/list") return json(res, 200, { bases: withCopies(notedBases(root)) });
 		/* ---- collections (named sets of papers with notes and notebooks; collections.ts) ---- */
 		if (route === "GET /api/collections") return json(res, 200, { collections: listCollections(root, liveLibrary()).map(collectionView) });
 		if (route === "POST /api/collections") {
@@ -1901,7 +2080,85 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 			const papers = collectionMembers(body.papers);
 			if (!papers.length) throw new HttpError(400, "pick at least one paper of the library");
 			try {
-				return json(res, 200, { collection: collectionView(createCollection(root, typeof body.name === "string" ? body.name : "", papers, new Date(), typeof body.stem === "string" ? body.stem : undefined)) });
+				return json(res, 200, { collection: collectionView(createCollection(root, typeof body.name === "string" ? body.name : "", papers, new Date(), typeof body.stem === "string" ? body.stem : undefined, collectionFolderFor(papers.map((paper) => paper.base)))) });
+			} catch (error) {
+				throw new HttpError(400, errorMessage(error));
+			}
+		}
+		// Name a collection (History pencil): its entry and its folder carry
+		// the name from then on; the key stays.
+		if (route === "POST /api/collections/rename") {
+			const body = (await readBody(req)) as Record<string, unknown>;
+			const collection = collectionOf(typeof body.key === "string" ? body.key : "");
+			if (marimo.running(collectionNotebookFolder(collection)).length) throw new HttpError(409, "a notebook of this collection is running -- stop it first");
+			try {
+				const renamed = renameCollection(root, collection.id, typeof body.name === "string" ? body.name : "");
+				workFolderCache.clear();
+				return json(res, 200, { collection: collectionView(renamed), folder: collectionDir(root, renamed.id) });
+			} catch (error) {
+				throw new HttpError(400, errorMessage(error));
+			}
+		}
+		// Show the folder of the open chat, note or notebook in the file
+		// manager: the part itself when it exists, else the paper's or
+		// collection's folder.
+		if (route === "POST /api/work/reveal") {
+			const body = (await readBody(req)) as Record<string, unknown>;
+			const key = typeof body.base === "string" ? body.base : "";
+			let folder: string | null = null;
+			if (body.kind === "notes") folder = noteHome(key).folder;
+			else if (body.kind === "notebook") folder = notebookSubject(key).folder;
+			else if (body.kind === "chat") {
+				const title = conversationTitle(dialog);
+				folder = title === null ? null : chatDirOf(title, dialog);
+			}
+			if (!folder) throw new HttpError(404, "nothing is saved for this yet");
+			const shown = existsSync(folder) ? folder : existsSync(dirname(folder)) ? dirname(folder) : null;
+			if (!shown) throw new HttpError(404, "nothing is saved for this yet");
+			revealFolder(shown);
+			return json(res, 200, { opened: shown });
+		}
+		// Copy a library PDF into its paper's folder (the user's choice per
+		// paper: the folder is then complete for an AI tool or to pass on).
+		if (route === "GET /api/paper/pdf-copy" || route === "POST /api/paper/pdf-copy") {
+			const base = method === "GET" ? url.searchParams.get("base") ?? "" : String(((await readBody(req)) as Record<string, unknown>).base ?? "");
+			const { paper } = notePaper(base);
+			const name = `${basename(paper.file ?? `${paper.base}.pdf`)}`;
+			if (method === "GET") {
+				const dir = findPaperDir(root, paper);
+				return json(res, 200, { copied: Boolean(dir && existsSync(join(storePlaces(root).papers, dir, name))) });
+			}
+			if (!paper.file || !existsSync(paper.file)) throw new HttpError(404, "the PDF file was not found");
+			const folder = join(storePlaces(root).papers, ensurePaperDir(root, paper));
+			const target = join(folder, name);
+			const had = existsSync(target);
+			if (!had) writeFileSync(target, readFileSync(paper.file));
+			paperTextIn(folder, paper.base);
+			return json(res, 200, { copied: true, already: had, path: target, folder });
+		}
+		// Move papers/ and collections/ to another folder (Settings), or back
+		// into the store (empty path): copied, compared, then removed at the
+		// old place. Not while a job or a notebook runs.
+		if (route === "POST /api/work/move") {
+			const body = (await readBody(req)) as Record<string, unknown>;
+			const wanted = typeof body.path === "string" ? body.path.trim() : "";
+			if (wanted && !isAbsolute(wanted)) throw new HttpError(400, "give the whole path of the folder");
+			const target = wanted ? resolve(wanted) : root;
+			const from = workHome(root);
+			if (target === from) return json(res, 200, { home: from, moved: null });
+			if (jobs.snapshot().running.length || marimo.anyRunning()) throw new HttpError(409, "a job or a notebook is running -- try again when it has finished");
+			const inside = (child: string, parent: string) => child === parent || child.startsWith(`${parent}/`) || child.startsWith(`${parent}\\`);
+			const places = storePlaces(root);
+			if (inside(target, places.papers) || inside(target, places.collections)) throw new HttpError(400, "the new folder lies inside the folders to move");
+			if (pdfFolders().some((folder) => inside(target, resolve(folder)))) throw new HttpError(400, "this is a PDF folder of the library -- choose a folder outside the library");
+			if (target !== root && inside(target, root)) throw new HttpError(400, "choose a folder outside the config folder (or none, to keep them there)");
+			try {
+				mkdirSync(target, { recursive: true });
+				const moved = moveWorkFolders(from, target);
+				updateStoredConfig({ workHome: target === root ? undefined : target });
+				setWorkHome(root, target === root ? null : target);
+				workFolderCache.clear();
+				return json(res, 200, { home: workHome(root), moved });
 			} catch (error) {
 				throw new HttpError(400, errorMessage(error));
 			}
@@ -2136,8 +2393,8 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 				dirs: library.dirs,
 				folders: pdfFolders(),
 				store: root,
-				noted: notedBases(root),
-				notebooks: notebookBases(root),
+				noted: withCopies(notedBases(root)),
+				notebooks: withCopies(notebookBases(root)),
 				embeddingModel: llmConfig().embedModel,
 				indexing: indexer.snapshot(),
 			});
@@ -2272,7 +2529,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 			const thisYear = new Date().getFullYear();
 			const active = hasCardFilters(filters);
 			const filtered = applyCardFilters(payload as never, filters, thisYear) as unknown as SearchPayload & { list_filters: string[] | null };
-			const dir = join(root, "lit-search");
+			const dir = storePlaces(root).searches;
 			// A filtered report gets its own name next to the run; a second one
 			// with other filters counts up. The HTML pair and the SVG count
 			// separately, so the diagram of a list shares its report's name.
@@ -2294,7 +2551,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 			} else {
 				const htmlPath = join(dir, `${base}.html`);
 				const html = renderHtml(filtered, { network: true });
-				if (active) writeRunOutputs(html, filtered, htmlPath, "lit-search");
+				if (active) writeRunOutputs(html, filtered, htmlPath);
 				else { mkdirSync(dir, { recursive: true }); writeFileSync(htmlPath, html, "utf8"); }
 				writeNetworkPage(htmlPath);
 				card = { kind: "file", name: `${base}.html`, label: `Search report, HTML · lit-search/${filterLabel}`, stage: "lit-search", url: `${basePath}/files/lit-search/${encodeURIComponent(base)}.html` };
@@ -2329,7 +2586,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 				if (!pool.length) throw new Error("no PDFs in the library -- download papers first (2 Selection) or start pi in the folder holding the PDFs");
 				const wiring = provider.wiring();
 				const cfg = llmConfig();
-				const outcome = await deps.ensureIndexed(pool, join(root, "lit-synthesis", "index"), cfg.embedModel, (texts, s) => wiring.backend.embed(texts, s), { force, onProgress: log, signal });
+				const outcome = await deps.ensureIndexed(pool, storePlaces(root).index, cfg.embedModel, (texts, s) => wiring.backend.embed(texts, s), { force, onProgress: log, signal });
 				for (const failure of outcome.failures) log(`excluded: ${failure.file} -- ${failure.reason}`);
 				log(`index ready: ${outcome.indexed} paper${outcome.indexed === 1 ? "" : "s"} (${cfg.embedModel})`);
 				return outcome;
@@ -2378,7 +2635,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 				await requireEmbedding(signal);
 				const wiring = provider.wiring();
 				const report = await deps.runChatReport({ paper, session, question: focus, root, model: wiring.explainModel, onWarn: log, signal }, { backend: wiring.backend });
-				const written = deps.writeChatReport(report);
+				const written = deps.writeChatReport(report, reportPathIn(workFolderOf([paper]), report.generated, report.question || "output"));
 				log(`written ${written.htmlPath}`);
 				return { htmlPath: written.htmlPath, htmlUrl: fileUrl(written.htmlPath), grounded: report.grounded };
 			});
@@ -2447,7 +2704,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 			// A parked conversation comes back from memory (its newest state,
 			// job still running); any other one from its file.
 			const live = parked.get(id);
-			const entry = live ? null : loadConversation(historyRoot, id);
+			const entry = live ? null : loadConversationIn(chatDirs(), id);
 			if (!live && !entry) throw new HttpError(404, "no such conversation");
 			parkCurrent();
 			if (live) {
@@ -2476,7 +2733,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 			if (id === currentId) stopJobOf(dialog);
 			const gone = parked.get(id);
 			if (gone) { stopJobOf(gone.dialog); parked.delete(id); }
-			const deleted = deleteConversation(historyRoot, id);
+			const deleted = deleteConversationIn(chatDirs(), id);
 			if (id === currentId) startFresh();
 			return json(res, 200, { deleted, dialog: dialogView() });
 		}
@@ -2488,7 +2745,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 			stopJobOf(dialog);
 			for (const entry of parked.values()) stopJobOf(entry.dialog);
 			parked.clear();
-			const deleted = clearConversations(historyRoot);
+			const deleted = clearConversationsIn(chatDirs());
 			startFresh();
 			return json(res, 200, { deleted, dialog: dialogView() });
 		}
@@ -2523,7 +2780,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 			// one of them, from the library tree) or the last download folder.
 			if (typeof body.path === "string" && body.path.trim()) {
 				const wantedPath = resolve(body.path.trim());
-				const known = [...pdfFolders(), lastDownloadDir(), root, dirname(configPath()), historyRoot, dirname(blockCacheFile)].filter(Boolean);
+				const known = [...pdfFolders(), lastDownloadDir(), root, workHome(root), dirname(configPath()), historyRoot, dirname(blockCacheFile)].filter(Boolean);
 				if (!isAbsolute(body.path.trim()) || !known.some((folder) => wantedPath === folder || wantedPath.startsWith(`${folder}/`) || wantedPath.startsWith(`${folder}\\`))) throw new HttpError(400, "not one of your folders");
 				if (!existsSync(wantedPath)) throw new HttpError(404, `${wantedPath} does not exist`);
 				revealFolder(wantedPath);
@@ -2583,12 +2840,12 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 
 		/* ---- folders: the user's PDF folders and the folder window ---- */
 		if (route === "GET /api/folders") {
-			return json(res, 200, { pdfFolders: pdfFolders(), lastDownloadDir: lastDownloadDir(), store: root, canPick: deps.canPickFolder() });
+			return json(res, 200, { pdfFolders: pdfFolders(), lastDownloadDir: lastDownloadDir(), store: root, workHome: workHome(root), workMoved: workHome(root) !== root, canPick: deps.canPickFolder() });
 		}
 		if (route === "POST /api/folders/pick") {
 			// The window opens on this machine and waits for the user.
 			const body = (await readBody(req)) as Record<string, unknown>;
-			const title = body.purpose === "download" ? "Where should the PDFs go?" : "Choose a folder with PDFs";
+			const title = body.purpose === "download" ? "Where should the PDFs go?" : body.purpose === "work" ? "Where should papers and collections be kept?" : "Choose a folder with PDFs";
 			const start = typeof body.start === "string" && body.start.trim() ? body.start.trim() : lastDownloadDir() || pdfFolders()[0] || "";
 			try {
 				return json(res, 200, { path: await deps.pickFolder(title, start) });
@@ -2613,7 +2870,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 
 		/* ---- settings ---- */
 		if (route === "GET /api/settings") {
-			return json(res, 200, { ...storedConfigView(), notebookTools: options.demo ? null : await checkTools(), path: configPath(), resolved: llmConfig(), models: await modelRows(), mailtoResolved: contactMailto(), embedState, historyDir: historyRoot, blockCacheDir: dirname(blockCacheFile), configDir: dirname(configPath()), indexes: indexUsage(), conversations: listConversations(historyRoot).conversations.length, notes: noteEntries().length, notebooks: notebookEntries().length, notesDir: notesRoot(root), notebooksDir: notebooksRoot(root), savedBlocks: blockCacheSize(blockCacheFile) });
+			return json(res, 200, { ...storedConfigView(), notebookTools: options.demo ? null : await checkTools(), path: configPath(), resolved: llmConfig(), models: await modelRows(), mailtoResolved: contactMailto(), embedState, historyDir: historyRoot, blockCacheDir: dirname(blockCacheFile), configDir: dirname(configPath()), indexes: indexUsage(), conversations: listConversationsIn(chatDirs()).conversations.length, notes: noteEntries().length, notebooks: notebookEntries().length, notesDir: storePlaces(root).papers, notebooksDir: storePlaces(root).papers, workHome: workHome(root), workHomeMoved: workHome(root) !== root, papersCount: paperDirs(root).length, savedBlocks: blockCacheSize(blockCacheFile) });
 		}
 		// The models a server offers, for the Settings' model lists: the
 		// address and dialect as the page shows them (unsaved edits too);
@@ -2780,6 +3037,24 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 			resolve();
 		});
 	});
+	// Notes, notebooks and collections of the layout before papers/ move
+	// to their new folders before the first request (migrate.ts; copies,
+	// nothing is deleted, system/migration.log says what went where).
+	if (!options.demo) {
+		try {
+			migrateStore(root, listLibrary(root, cwd, deps.matchLibrary(root)).papers.map((paper) => ({
+				base: paper.base,
+				doi: paper.doi || (paper.arxiv_id ? `10.48550/arxiv.${paper.arxiv_id}` : ""),
+				title: paper.title ?? "",
+				authors: paper.authors ?? [],
+				year: paper.year ?? null,
+				file: paper.file,
+			})));
+		} catch { /* the old folders stay as they are; the next start tries again */ }
+		try {
+			rehomeChatsAndReports();
+		} catch { /* they stay where they are and are still found there */ }
+	}
 	if (options.port === undefined && options.preferPort) {
 		await listen(options.preferPort).catch(() => listen(0));
 	} else {

@@ -4,14 +4,16 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-	agentsMarkdown, chosenPackages, deleteNotebookFolder, ensureNotebookDir, listNotebookEntries, notebookFolderByDir, findNotebookDir, HEAD_MARK, headMarkdown, isNotebookName, listNotebooks, marimoConfig,
+	agentsMarkdown, chosenPackages, deleteNotebookFolder, ensureNotebookDir, notebookFolderBases, listNotebookEntries, notebookFolderByDir, findNotebookDir, HEAD_MARK, headMarkdown, isNotebookName, listNotebooks, marimoConfig,
 	methodsSystemText, nextNotebookName, withHeadCell, notebookBases, notebookFolderBase, notebookStem, readLlmContext, setupNames, starterNotebook, writeLlmContext,
 } from "./notebook.ts";
 
 const store = mkdtempSync(join(tmpdir(), "plr-nb-"));
 try {
 	const paper = { base: "2019_Vos_C650", title: "CoastSat: a toolkit", authors: ["Kilian Vos", "Kristen D. Splinter"], year: "2019", doi: "10.1016/j.envsoft.2019.104528", pdf: "/papers/vos.pdf" };
-	const ref = { base: paper.base, doi: paper.doi, title: paper.title };
+	const ref = { base: paper.base, doi: paper.doi, title: paper.title, authors: paper.authors, year: paper.year };
+	// The paper's folder is named from its record; notebooks lie in notebooks/.
+	const dir = "2019_Vos_CoastSat_a_toolkit";
 
 	// Names: surname and year, ASCII; the next free name in the folder.
 	assert.equal(notebookStem(paper), "vos_2019");
@@ -21,10 +23,10 @@ try {
 	assert.ok(!isNotebookName("../vos.py"));
 	assert.ok(!isNotebookName("vos.txt"));
 
-	// Folder named like the notes folder; the paper file links it to the paper.
+	// The notebooks part of the paper's folder; the paper file links it to the paper.
 	assert.equal(findNotebookDir(store, ref), null);
 	const folder = ensureNotebookDir(store, ref);
-	assert.equal(folder, join(store, "notebooks", paper.base));
+	assert.equal(folder, join(store, "papers", dir, "notebooks"));
 	assert.equal(nextNotebookName(folder, "vos_2019"), "vos_2019.py");
 
 	// The starter notebook: pinned Python, packages, setup cell, head cell
@@ -44,10 +46,10 @@ try {
 	assert.deepEqual(listNotebooks(folder).map((file) => file.name), ["vos_2019.py"]);
 	assert.equal(nextNotebookName(folder, "vos_2019"), "vos_2019_2.py");
 	assert.deepEqual(notebookBases(store), [paper.base]);
-	assert.deepEqual(listNotebookEntries(store).map((entry) => [entry.dir, entry.paper, entry.files]), [[paper.base, paper.base, ["vos_2019.py"]]]);
+	assert.deepEqual(listNotebookEntries(store).map((entry) => [entry.dir, entry.paper, entry.files]), [[dir, paper.base, ["vos_2019.py"]]]);
 	assert.equal(notebookFolderByDir(store, ".."), null);
 	assert.equal(notebookFolderByDir(store, "a/b"), null);
-	assert.equal(notebookFolderByDir(store, paper.base), folder);
+	assert.equal(notebookFolderByDir(store, dir), folder);
 
 	// The chat's method sections: saved per folder, appended by the relay.
 	assert.equal(readLlmContext(folder), null);
@@ -95,16 +97,20 @@ try {
 	assert.match(config, /custom_models = \["openai_compatible\/qwen", "openai_compatible\/qwen \(thinking\)"\]/);
 	assert.match(config, /base_url = "http:\/\/127\.0\.0\.1:9\/nb-llm\/k\/v1"\napi_key = "k"/);
 
-	// Renamed PDF: the folder follows by DOI.
+	// A renamed PDF (or a second copy) finds the same folder by its DOI.
 	const renamed = { ...ref, base: "Vos et al 2019" };
-	assert.equal(findNotebookDir(store, renamed, new Set([renamed.base])), "Vos et al 2019");
-	assert.ok(existsSync(join(store, "notebooks", "Vos et al 2019", "vos_2019.py")));
-	assert.match(readFileSync(join(store, "notebooks", "Vos et al 2019", ".paper.json"), "utf8"), /"paper": "Vos et al 2019"/);
+	assert.equal(findNotebookDir(store, renamed), dir);
+	assert.equal(ensureNotebookDir(store, renamed), folder);
+	assert.ok(existsSync(join(folder, "vos_2019.py")));
+	assert.deepEqual(notebookFolderBases(folder), ["Vos et al 2019", paper.base]);
+	assert.deepEqual(notebookBases(store).sort(), [paper.base, "Vos et al 2019"].sort());
 	// Deleting a notebook folder removes it with everything in it.
 	const gone = ensureNotebookDir(store, { base: "to delete" });
 	assert.equal(deleteNotebookFolder(gone), true);
 	assert.equal(existsSync(gone), false);
 	assert.equal(deleteNotebookFolder(gone), false);
+	// The paper folder held nothing else: it went with its notebooks.
+	assert.ok(!existsSync(join(store, "papers", "to_delete")));
 } finally {
 	rmSync(store, { recursive: true, force: true });
 }

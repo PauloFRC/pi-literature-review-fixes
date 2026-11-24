@@ -1601,6 +1601,11 @@ export function createNotes(app) {
 		clearTimeout(savedTimer);
 		savedTimer = setTimeout(() => { button.innerHTML = savedIcon; button.classList.remove("done"); shown.textContent = ""; }, 1800);
 	}
+	$("btn-notes-folder").addEventListener("mousedown", (event) => event.preventDefault());
+	$("btn-notes-folder").addEventListener("click", async () => {
+		if (!note.base) return;
+		try { await app.post(`${app.BASE}/api/work/reveal`, { kind: "notes", base: note.base }); } catch (error) { app.toast(error.message); }
+	});
 	$("btn-notes-save").addEventListener("mousedown", (event) => event.preventDefault());
 	$("btn-notes-save").addEventListener("click", () => saveNow());
 	// Ctrl+S (Cmd+S) while the notes are open saves them instead of the

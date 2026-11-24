@@ -70,6 +70,8 @@ export interface StoredConfig {
 	pdfFolders?: string[];
 	/** The folder of the last download (preselected next time). */
 	lastDownloadDir?: string;
+	/** Where papers/ and collections/ lie when not in the store. */
+	workHome?: string;
 	/** Folders the library read on its own (a lit-selection/ or loose PDFs
 	 * where pi was started) that the user took out of the library. */
 	ignoredFolders?: string[];
@@ -420,6 +422,15 @@ export function removePdfFolder(folder: string): string[] {
 /** Folders taken out of the library that it would otherwise read on its own. */
 export function ignoredFolders(stored: StoredConfig = loadStoredConfig()): string[] {
 	return Array.isArray(stored.ignoredFolders) ? stored.ignoredFolders.filter((entry) => typeof entry === "string").map((entry) => resolve(entry)) : [];
+}
+
+/** The folder that holds papers/ and collections/ when the user moved
+ * them out of the store ("" = in the store). The environment variable
+ * PI_LITERATURE_REVIEW_WORK_HOME wins over the config file. */
+export function workHomeDir(stored: StoredConfig = loadStoredConfig(), env: Record<string, string | undefined> = process.env): string {
+	const fromEnv = (env.PI_LITERATURE_REVIEW_WORK_HOME || "").trim();
+	if (fromEnv) return resolve(fromEnv);
+	return typeof stored.workHome === "string" && stored.workHome.trim() ? resolve(stored.workHome.trim()) : "";
 }
 
 /** Folder of the last download, "" when none was chosen yet. */

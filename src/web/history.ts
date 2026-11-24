@@ -22,6 +22,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { configPath } from "../config.ts";
+import { searchChatsDir } from "../layout.ts";
 import type { DialogState } from "./dialog.ts";
 
 export interface StoredConversation {
@@ -96,7 +97,7 @@ export function historyDir(
 	env: Record<string, string | undefined> = process.env,
 	home: string = homedir(),
 ): string {
-	return env.PI_LITERATURE_REVIEW_HISTORY || join(dirname(configPath(platform, env, home)), "history");
+	return env.PI_LITERATURE_REVIEW_HISTORY || searchChatsDir(dirname(configPath(platform, env, home)));
 }
 
 /** Readable, sortable, unique: "2026-10-28T11-32-05_k3f9". */
@@ -190,4 +191,56 @@ export function clearConversations(dir: string): number {
 		removed++;
 	}
 	return removed;
+}
+
+/* ---- conversations kept in several folders (one per paper or collection) ---- */
+
+/** Every readable conversation of several folders, ordered like
+ * listConversations; an id that lies in two folders counts once (the
+ * first folder wins). */
+export function listConversationsIn(dirs: string[]): { conversations: ConversationSummary[]; skipped: number } {
+	const seen = new Set<string>();
+	const conversations: ConversationSummary[] = [];
+	let skipped = 0;
+	for (const dir of dirs) {
+		const listed = listConversations(dir);
+		skipped += listed.skipped;
+		for (const entry of listed.conversations) {
+			if (seen.has(entry.id)) continue;
+			seen.add(entry.id);
+			conversations.push(entry);
+		}
+	}
+	const key = (entry: ConversationSummary) => entry.computed ?? entry.started;
+	conversations.sort((a, b) => key(b).localeCompare(key(a)) || b.started.localeCompare(a.started));
+	return { conversations, skipped };
+}
+
+/** The conversation with this id in the first folder that holds it. */
+export function loadConversationIn(dirs: string[], id: string): StoredConversation | null {
+	for (const dir of dirs) {
+		const entry = loadConversation(dir, id);
+		if (entry) return entry;
+	}
+	return null;
+}
+
+/** Save into `dir`; a copy of the same conversation in one of the other
+ * folders goes (its papers changed, so it belongs elsewhere now). */
+export function saveConversationAt(dir: string, entry: StoredConversation, others: string[]): string {
+	const file = saveConversation(dir, entry);
+	for (const other of others) if (other !== dir) deleteConversation(other, entry.id);
+	return file;
+}
+
+/** True when a file was removed in any of the folders. */
+export function deleteConversationIn(dirs: string[], id: string): boolean {
+	let removed = false;
+	for (const dir of dirs) removed = deleteConversation(dir, id) || removed;
+	return removed;
+}
+
+/** Remove every conversation file of the folders; returns how many. */
+export function clearConversationsIn(dirs: string[]): number {
+	return dirs.reduce((sum, dir) => sum + clearConversations(dir), 0);
 }

@@ -17,6 +17,10 @@ import { libraryFiles, type LibraryMatch, matchLibrary } from "../corpus.ts";
 import { readTwin } from "../library.ts";
 import { NETWORK_PAGE_NAME } from "../network.ts";
 import type { Round } from "../protocol.ts";
+import { storePlaces } from "../store.ts";
+import { reportDirs } from "../workfolder.ts";
+
+export { reportDirs };
 
 export const STAGES = ["lit-search", "lit-selection", "lit-synthesis"] as const;
 export type Stage = (typeof STAGES)[number];
@@ -58,12 +62,14 @@ export function stageOf(value: string): Stage | null {
 export function stageFile(root: string, stage: Stage, name: string): string | null {
 	const safe = safeName(name);
 	if (!safe) return null;
-	const path = join(root, stage, safe);
-	try {
-		return statSync(path).isFile() ? path : null;
-	} catch {
-		return null;
+	// Searches lie in searches/; a data folder of the layout before it
+	// (an older conversation's) still has lit-search/.
+	for (const dir of stage === "lit-search" ? [storePlaces(root).searches, join(root, stage)] : [join(root, stage)]) {
+		try {
+			if (statSync(join(dir, safe)).isFile()) return join(dir, safe);
+		} catch { /* not here */ }
 	}
+	return null;
 }
 
 /** The PDF of that file name anywhere in the library (every source,
@@ -142,7 +148,7 @@ export interface SearchRunEntry {
 
 /** Search runs, newest first. */
 export function listSearchRuns(root: string): SearchRunEntry[] {
-	const dir = join(root, "lit-search");
+	const dir = storePlaces(root).searches;
 	const hasNetwork = existsSync(join(dir, NETWORK_PAGE_NAME));
 	const entries: SearchRunEntry[] = [];
 	for (const file of listDir(dir)) {
@@ -239,7 +245,7 @@ export interface LibraryEntry {
  * adoption here (that runs inside the index/report jobs). */
 export function listLibrary(root: string, cwd: string, match?: LibraryMatch): { papers: LibraryEntry[]; dirs: string[]; keys: Set<string> } {
 	const found = match ?? matchLibrary(root, () => {}, { cwd });
-	const indexDir = join(root, "lit-synthesis", "index");
+	const indexDir = storePlaces(root).index;
 	const papers = chatPool(found).map((paper) => {
 		const dir = paper.file.slice(0, paper.file.length - `${paper.base}.pdf`.length).replace(/[\\/]$/, "");
 		const twin = readTwin(root, paper.file);
@@ -274,10 +280,28 @@ export interface ReportEntry {
 	html: boolean;
 }
 
-/** Synthesis reports and chat reports under lit-synthesis/, newest first. */
+/** A report file by its name in the first report folder that holds it,
+ * or null (unsafe name, no such file). */
+export function reportFile(root: string, name: string): string | null {
+	const safe = safeName(name);
+	if (!safe) return null;
+	for (const dir of reportDirs(root)) {
+		const path = join(dir, safe);
+		try {
+			if (statSync(path).isFile()) return path;
+		} catch { /* not in this folder */ }
+	}
+	return null;
+}
+
+/** Synthesis reports and chat reports of every report folder, newest first. */
 export function listReports(root: string): ReportEntry[] {
-	const dir = join(root, "lit-synthesis");
 	const entries: ReportEntry[] = [];
+	for (const dir of reportDirs(root)) listReportsIn(dir, entries);
+	return entries.sort((a, b) => b.generated.localeCompare(a.generated));
+}
+
+function listReportsIn(dir: string, entries: ReportEntry[]): void {
 	for (const file of listDir(dir)) {
 		if (!file.toLowerCase().endsWith(".json")) continue;
 		const payload = readJson(join(dir, file)) as Record<string, any> | null;
@@ -306,7 +330,6 @@ export function listReports(root: string): ReportEntry[] {
 			});
 		}
 	}
-	return entries.sort((a, b) => b.generated.localeCompare(a.generated));
 }
 
 export interface SessionRound extends Round {
@@ -329,7 +352,7 @@ export interface SessionEntry {
 /** Chat sessions reconstructed from the protocol files, newest first.
  * Everything in a protocol passed the citation gate when it was written. */
 export function listSessions(root: string): SessionEntry[] {
-	const dir = join(root, "lit-synthesis", "protocols");
+	const dir = storePlaces(root).protocols;
 	const bySession = new Map<string, SessionRound[]>();
 	for (const file of listDir(dir)) {
 		if (!/^\d{4}-\d{2}-\d{2}_.*\.json$/.test(file)) continue;

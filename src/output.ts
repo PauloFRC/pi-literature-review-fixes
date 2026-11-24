@@ -18,7 +18,9 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
-import { configPath } from "./config.ts";
+import { configPath, workHomeDir } from "./config.ts";
+import { ensureLayout } from "./layout.ts";
+import { SEARCHES_DIR, setWorkHome } from "./store.ts";
 import { asciiPart, firstAuthorLastName } from "./types.ts";
 
 /** Data root (the store): PI_LITERATURE_REVIEW_HOME when set, else the
@@ -28,7 +30,15 @@ export function outputRoot(
 	platform: string = process.platform,
 ): string {
 	const home = (env.PI_LITERATURE_REVIEW_HOME || "").trim();
-	return resolve(home || dirname(configPath(platform, env)));
+	const configDir = dirname(configPath(platform, env));
+	const root = resolve(home || configDir);
+	// The real store (not a test's injected one) is brought to the current
+	// layout before its first use (layout.ts; once per process).
+	if (env === process.env && platform === process.platform) {
+		ensureLayout(root, configDir);
+		setWorkHome(root, workHomeDir());
+	}
+	return root;
 }
 
 /** "sandbar detection Sentinel-1" -> "sandbar_detection_Sentinel-1". */
@@ -72,7 +82,7 @@ export function htmlPathFor(
 	generatedIso: string,
 	query: string,
 	exists: (path: string) => boolean,
-	subdir = "lit-search",
+	subdir = SEARCHES_DIR,
 ): string {
 	const date = generatedIso.slice(0, 10);
 	const base = join(root, subdir, `${date}_${querySlug(query)}`);
@@ -100,7 +110,7 @@ export function writeRunOutputs(
 	html: string,
 	payload: { query?: string; question?: string; generated: string },
 	explicitHtmlPath?: string,
-	subdir = "lit-search",
+	subdir = SEARCHES_DIR,
 	nameOverride?: string | null,
 ): { htmlPath: string; jsonPath: string } {
 	const pairExists = (path: string) => existsSync(path) || existsSync(jsonPathFor(path));

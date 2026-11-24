@@ -15,6 +15,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { configPath } from "../config.ts";
+import { blockCacheIn } from "../layout.ts";
 import type { VariantSuggestion } from "../intake.ts";
 
 /** "own": the request's own words only (the default); "synonyms": the
@@ -30,7 +31,7 @@ export function blockCachePath(
 	env: Record<string, string | undefined> = process.env,
 	home: string = homedir(),
 ): string {
-	return env.PI_LITERATURE_REVIEW_BLOCK_CACHE || join(dirname(configPath(platform, env, home)), "keyword-blocks.json");
+	return env.PI_LITERATURE_REVIEW_BLOCK_CACHE || blockCacheIn(dirname(configPath(platform, env, home)));
 }
 
 export function blockCacheKey(mode: BlockMode, request: string): string {

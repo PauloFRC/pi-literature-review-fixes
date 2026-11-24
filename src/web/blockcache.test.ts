@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import { blockCacheKey, blockCachePath, cachedBlocks, clearBlockCache, saveBlocks } from "./blockcache.ts";
 
-assert.equal(blockCachePath("linux", {}, "/home/u"), "/home/u/.config/pi-literature-review/keyword-blocks.json");
+assert.equal(blockCachePath("linux", {}, "/home/u"), "/home/u/.config/pi-literature-review/system/keyword-blocks.json");
 assert.equal(blockCachePath("linux", { PI_LITERATURE_REVIEW_BLOCK_CACHE: "/x/b.json" }, "/home/u"), "/x/b.json");
 assert.equal(blockCacheKey("own", "  Flood   Mapping "), "own:flood mapping");
 

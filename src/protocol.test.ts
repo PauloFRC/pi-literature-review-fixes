@@ -68,16 +68,16 @@ const protocolOf = (date: string, rounds: Round[], key = paperA.key): string => 
 
 /* ---------------- protocolLogPath naming ---------------- */
 {
-	assert.equal(protocolLogPath("/root", "2026-07-16", "a"), "/root/lit-synthesis/protocols/2026-07-16_a.json");
-	assert.equal(protocolLogPath("/root", "2026-07-16", "a", 2), "/root/lit-synthesis/protocols/2026-07-16_a_2.json");
-	assert.equal(protocolLogPath("/root", "2026-07-16", "arxiv_2401.16393", 5), "/root/lit-synthesis/protocols/2026-07-16_arxiv_2401.16393_5.json");
+	assert.equal(protocolLogPath("/root", "2026-07-16", "a"), "/root/system/protocols/2026-07-16_a.json");
+	assert.equal(protocolLogPath("/root", "2026-07-16", "a", 2), "/root/system/protocols/2026-07-16_a_2.json");
+	assert.equal(protocolLogPath("/root", "2026-07-16", "arxiv_2401.16393", 5), "/root/system/protocols/2026-07-16_arxiv_2401.16393_5.json");
 }
 
 /* ---------------- appendRound: create, append, schema ---------------- */
 {
 	const { deps, files } = memoryDeps();
 	const first = appendRound("/", paperA, makeRound("Frage eins?"), deps, () => {});
-	assert.equal(first.path, "/lit-synthesis/protocols/2026-07-16_a.json");
+	assert.equal(first.path, "/system/protocols/2026-07-16_a.json");
 	assert.equal(first.roundNumber, 1);
 	const second = appendRound("/", paperA, makeRound("Frage zwei?"), deps, () => {});
 	assert.equal(second.path, first.path); // same day -> same file
@@ -94,9 +94,9 @@ const protocolOf = (date: string, rounds: Round[], key = paperA.key): string => 
 	const { deps, files } = memoryDeps();
 	const legacy = JSON.parse(protocolOf("2026-07-16", [makeRound("alt")])) as Protocol;
 	legacy.schema = 1;
-	files.set("/lit-synthesis/protocols/2026-07-16_a.json", JSON.stringify(legacy));
+	files.set("/system/protocols/2026-07-16_a.json", JSON.stringify(legacy));
 	const appended = appendRound("/", paperA, makeRound("neu"), deps, () => {});
-	assert.equal(appended.path, "/lit-synthesis/protocols/2026-07-16_a.json"); // NOT quarantined
+	assert.equal(appended.path, "/system/protocols/2026-07-16_a.json"); // NOT quarantined
 	assert.equal(appended.roundNumber, 2);
 	assert.equal((JSON.parse(files.get(appended.path)!) as Protocol).schema, 1);
 }
@@ -105,22 +105,22 @@ const protocolOf = (date: string, rounds: Round[], key = paperA.key): string => 
 {
 	// Corrupt file: stays untouched, the round goes to _2.
 	const { deps, files } = memoryDeps();
-	files.set("/lit-synthesis/protocols/2026-07-16_a.json", "{ not json");
+	files.set("/system/protocols/2026-07-16_a.json", "{ not json");
 	const warnings: string[] = [];
 	const appended = appendRound("/", paperA, makeRound("q"), deps, (m) => warnings.push(m));
-	assert.equal(appended.path, "/lit-synthesis/protocols/2026-07-16_a_2.json");
+	assert.equal(appended.path, "/system/protocols/2026-07-16_a_2.json");
 	assert.equal(appended.roundNumber, 1);
-	assert.equal(files.get("/lit-synthesis/protocols/2026-07-16_a.json"), "{ not json"); // untouched
+	assert.equal(files.get("/system/protocols/2026-07-16_a.json"), "{ not json"); // untouched
 	assert.ok(warnings.some((m) => m.includes("not readable")));
 }
 {
 	// Same path, different paper identity (renamed PDF): also quarantined.
 	const { deps, files } = memoryDeps();
-	files.set("/lit-synthesis/protocols/2026-07-16_a.json", protocolOf("2026-07-16", [makeRound("old")], "doi:10.9999/other"));
+	files.set("/system/protocols/2026-07-16_a.json", protocolOf("2026-07-16", [makeRound("old")], "doi:10.9999/other"));
 	const warnings: string[] = [];
 	const appended = appendRound("/", paperA, makeRound("new"), deps, (m) => warnings.push(m));
-	assert.equal(appended.path, "/lit-synthesis/protocols/2026-07-16_a_2.json");
-	assert.equal((JSON.parse(files.get("/lit-synthesis/protocols/2026-07-16_a.json")!) as Protocol).rounds[0].question, "old");
+	assert.equal(appended.path, "/system/protocols/2026-07-16_a_2.json");
+	assert.equal((JSON.parse(files.get("/system/protocols/2026-07-16_a.json")!) as Protocol).rounds[0].question, "old");
 	assert.ok(warnings.some((m) => m.includes("different paper")));
 }
 
@@ -129,14 +129,14 @@ const protocolOf = (date: string, rounds: Round[], key = paperA.key): string => 
 	const { deps, files } = memoryDeps();
 	// Multi-day within ONE session (/resume keeps the id) plus rounds of an
 	// earlier session and legacy session-less rounds in the same files.
-	files.set("/lit-synthesis/protocols/2026-07-15_a.json", protocolOf("2026-07-15", [makeRound("Dienstag", "s1"), makeRound("fruehere Session", "s0")]));
-	files.set("/lit-synthesis/protocols/2026-07-16_a.json", protocolOf("2026-07-16", [makeRound("Mittwoch 1", "s1"), makeRound("Mittwoch 2", "s1"), makeRound("Altbestand ohne Session")]));
-	files.set("/lit-synthesis/protocols/2026-07-16_a_2.json", protocolOf("2026-07-16", [makeRound("Quarantaene-Nachfolger", "s1")]));
-	files.set("/lit-synthesis/protocols/2026-07-12_a.json", protocolOf("2026-07-12", [makeRound("nur fremde Session", "s0")]));
-	files.set("/lit-synthesis/protocols/2026-07-14_a.json", "{ corrupt");
-	files.set("/lit-synthesis/protocols/2026-07-13_a.json", protocolOf("2026-07-13", [makeRound("fremd", "s1")], "doi:10.9999/other"));
-	files.set("/lit-synthesis/protocols/2026-07-16_ab.json", protocolOf("2026-07-16", [makeRound("anderes Paper", "s1")])); // base "ab" != "a"
-	files.set("/lit-synthesis/protocols/2026-07-16_Paper_chat_report_a.json", "{}"); // report sidecar, never ingested
+	files.set("/system/protocols/2026-07-15_a.json", protocolOf("2026-07-15", [makeRound("Dienstag", "s1"), makeRound("fruehere Session", "s0")]));
+	files.set("/system/protocols/2026-07-16_a.json", protocolOf("2026-07-16", [makeRound("Mittwoch 1", "s1"), makeRound("Mittwoch 2", "s1"), makeRound("Altbestand ohne Session")]));
+	files.set("/system/protocols/2026-07-16_a_2.json", protocolOf("2026-07-16", [makeRound("Quarantaene-Nachfolger", "s1")]));
+	files.set("/system/protocols/2026-07-12_a.json", protocolOf("2026-07-12", [makeRound("nur fremde Session", "s0")]));
+	files.set("/system/protocols/2026-07-14_a.json", "{ corrupt");
+	files.set("/system/protocols/2026-07-13_a.json", protocolOf("2026-07-13", [makeRound("fremd", "s1")], "doi:10.9999/other"));
+	files.set("/system/protocols/2026-07-16_ab.json", protocolOf("2026-07-16", [makeRound("anderes Paper", "s1")])); // base "ab" != "a"
+	files.set("/system/protocols/2026-07-16_Paper_chat_report_a.json", "{}"); // report sidecar, never ingested
 	const warnings: string[] = [];
 	const { rounds, files: used } = loadRounds("/", "a", paperA.key, "s1", deps, (m) => warnings.push(m));
 	assert.deepEqual(
@@ -145,9 +145,9 @@ const protocolOf = (date: string, rounds: Round[], key = paperA.key): string => 
 	);
 	// Only files contributing rounds of THIS session are listed.
 	assert.deepEqual(used, [
-		"/lit-synthesis/protocols/2026-07-15_a.json",
-		"/lit-synthesis/protocols/2026-07-16_a.json",
-		"/lit-synthesis/protocols/2026-07-16_a_2.json",
+		"/system/protocols/2026-07-15_a.json",
+		"/system/protocols/2026-07-16_a.json",
+		"/system/protocols/2026-07-16_a_2.json",
 	]);
 	assert.ok(warnings.some((m) => m.includes("unreadable") && m.includes("2026-07-14_a.json")));
 	assert.ok(warnings.some((m) => m.includes("different paper identity") && m.includes("2026-07-13_a.json")));
@@ -155,19 +155,19 @@ const protocolOf = (date: string, rounds: Round[], key = paperA.key): string => 
 	assert.deepEqual(loadRounds("/", "a", paperA.key, null, deps, () => {}).rounds, []);
 	// The dotted arXiv base must not match its dot-as-wildcard lookalikes.
 	const dotted = memoryDeps();
-	dotted.files.set("/lit-synthesis/protocols/2026-07-16_arxiv_2401x16393.json", protocolOf("2026-07-16", [makeRound("Falle", "s1")]));
+	dotted.files.set("/system/protocols/2026-07-16_arxiv_2401x16393.json", protocolOf("2026-07-16", [makeRound("Falle", "s1")]));
 	const none = loadRounds("/", "arxiv_2401.16393", paperA.key, "s1", dotted.deps, () => {});
 	assert.deepEqual(none.rounds, []);
 }
 
 /* ---------------- sticky scope: session semantics ---------------- */
 {
-	assert.equal(currentScopePath("/root"), "/root/lit-synthesis/protocols/current-scope.json");
+	assert.equal(currentScopePath("/root"), "/root/system/protocols/current-scope.json");
 
 	const { deps, files } = memoryDeps();
 	// Round-trip; only the matching session reads it back.
 	writeCurrentScope("/", { papers: ["a", "b"] }, "s1", deps);
-	assert.deepEqual(JSON.parse(files.get("/lit-synthesis/protocols/current-scope.json")!), { papers: ["a", "b"], session: "s1" });
+	assert.deepEqual(JSON.parse(files.get("/system/protocols/current-scope.json")!), { papers: ["a", "b"], session: "s1" });
 	assert.deepEqual(readCurrentScope("/", "s1", deps), { papers: ["a", "b"] });
 	assert.equal(readCurrentScope("/", "s2", deps), null); // other session
 	assert.equal(readCurrentScope("/", null, deps), null); // no session, no sticky
@@ -175,9 +175,9 @@ const protocolOf = (date: string, rounds: Round[], key = paperA.key): string => 
 	writeCurrentScope("/", { papers: "library" }, "s1", deps);
 	assert.deepEqual(readCurrentScope("/", "s1", deps), { papers: "library" });
 	// Corrupt or invalid scope files read as unset.
-	files.set("/lit-synthesis/protocols/current-scope.json", "{ garbage");
+	files.set("/system/protocols/current-scope.json", "{ garbage");
 	assert.equal(readCurrentScope("/", "s1", deps), null);
-	files.set("/lit-synthesis/protocols/current-scope.json", JSON.stringify({ papers: [], session: "s1" }));
+	files.set("/system/protocols/current-scope.json", JSON.stringify({ papers: [], session: "s1" }));
 	assert.equal(readCurrentScope("/", "s1", deps), null); // empty selection is no selection
 	// A write failure degrades to a warning, never an exception.
 	const warnings: string[] = [];

@@ -36,21 +36,21 @@ process.env.PI_LITERATURE_REVIEW_PDF_FOLDERS = "";
 delete process.env.PI_LITERATURE_REVIEW_MAILTO;
 const HIST = join(root, "history-store");
 const BLOCKS = join(root, "keyword-blocks.json");
-mkdirSync(join(root, "lit-search"), { recursive: true });
+mkdirSync(join(root, "searches"), { recursive: true });
 mkdirSync(join(root, "lit-selection"), { recursive: true });
-mkdirSync(join(root, "lit-synthesis", "protocols"), { recursive: true });
+mkdirSync(join(root, "system", "protocols"), { recursive: true });
 
 // A saved search with one result and one dropped record.
-writeFileSync(join(root, "lit-search", "2026-10-15_rivers.json"), JSON.stringify({
+writeFileSync(join(root, "searches", "2026-10-15_rivers.json"), JSON.stringify({
 	query: "(river) AND (bathymetry)",
 	generated: "2026-10-15T10:00:00Z",
 	flow: { included: 1 },
 	results: [{ title: "River depth from space", year: "2022", doi: "10.1000/abc", arxiv_id: "", group: "on_target", access: { level: "free" } }],
 	dropped: [{ reason: "no abstract", record: { title: "Dropped one", year: "2020", doi: "", arxiv_id: "2401.00001v2" } }],
 }));
-writeFileSync(join(root, "lit-search", "2026-10-15_rivers.html"), "<html><body>report</body></html>");
+writeFileSync(join(root, "searches", "2026-10-15_rivers.html"), "<html><body>report</body></html>");
 // A protocol with two rounds of one web session.
-writeFileSync(join(root, "lit-synthesis", "protocols", "2026-10-15_paper.json"), JSON.stringify({
+writeFileSync(join(root, "system", "protocols", "2026-10-15_paper.json"), JSON.stringify({
 	schema: 2, base: "paper", paper: { key: "doi:10.1000/abc", title: "River depth from space", authors: ["A. Author"], year: "2022", doi: "10.1000/abc", arxiv_id: "" }, date: "2026-10-15",
 	rounds: [
 		{ asked: "2026-10-15T10:00:00Z", question: "Q1?", language: null, model: "m", session: "web-2026-10-15-ab12", top_k: 8, grounded: true, prose: "A [1].", references: [], sites: [{ ref: 1, chunk_id: 1, paper_key: "doi:10.1000/abc", page: 3, snippet: null }], cited_chunks: [], invalid_markers: [], unmarked_sentences: 0, stripped_reference_section: false },
@@ -213,8 +213,8 @@ const server = await startWebServer({ historyDir: HIST, blockCacheFile: BLOCKS,
 		},
 		// Like the real writer: the JSON sidecar only; the HTML report is written on click.
 		writeSearch: (payload) => {
-			writeFileSync(join(root, "lit-search", "2026-10-15_stub.json"), JSON.stringify(payload));
-			return { htmlPath: join(root, "lit-search", "2026-10-15_stub.html"), jsonPath: join(root, "lit-search", "2026-10-15_stub.json") };
+			writeFileSync(join(root, "searches", "2026-10-15_stub.json"), JSON.stringify(payload));
+			return { htmlPath: join(root, "searches", "2026-10-15_stub.html"), jsonPath: join(root, "searches", "2026-10-15_stub.json") };
 		},
 		runSelection: async (options) => {
 			seen.push(`selection:${options.identifiers.join(",")}:${options.mailto ?? "-"}${options.dir ? `:${options.dir}` : ""}`);
@@ -505,21 +505,21 @@ try {
 	assert.equal(cards.rows[0].pdf, "https://x/abc.pdf");
 	assert.equal(cards.yearFrom, 2017);
 	assert.equal((await fetch(`${base}/api/runs/cards?name=nope`, { headers: auth })).status, 404);
-	assert.equal(existsSync(join(root, "lit-search", "2026-10-15_stub.html")), false); // no report until asked
+	assert.equal(existsSync(join(root, "searches", "2026-10-15_stub.html")), false); // no report until asked
 	// Reports from the list: the plain HTML report takes the run's own name; a filtered one gets its own pair and a card in the chat.
 	const plain = await (await fetch(`${base}/api/runs/report`, { method: "POST", headers, body: JSON.stringify({ name: "2026-10-15_stub", kind: "html" }) })).json();
 	assert.equal(plain.card.url, "/files/lit-search/2026-10-15_stub.html");
-	assert.ok(existsSync(join(root, "lit-search", "2026-10-15_stub.html")));
-	assert.ok(existsSync(join(root, "lit-search", "network.html")));
+	assert.ok(existsSync(join(root, "searches", "2026-10-15_stub.html")));
+	assert.ok(existsSync(join(root, "searches", "network.html")));
 	const filteredReport = await (await fetch(`${base}/api/runs/report`, { method: "POST", headers, body: JSON.stringify({ name: "2026-10-15_stub", kind: "html", filters: { yearFrom: 2024, access: ["free"] } }) })).json();
 	assert.equal(filteredReport.card.name, "2026-10-15_stub_filtered.html");
 	assert.match(filteredReport.card.label, /list filters: published 2024 or later/);
-	const filteredJson = JSON.parse(readFileSync(join(root, "lit-search", "2026-10-15_stub_filtered.json"), "utf8"));
+	const filteredJson = JSON.parse(readFileSync(join(root, "searches", "2026-10-15_stub_filtered.json"), "utf8"));
 	assert.equal(filteredJson.results.length, 0);
 	assert.equal(filteredJson.dropped.length, 1);
 	assert.match(filteredJson.dropped[0].reason, /^filtered: published 2021, before requested 2024/);
 	assert.equal(filteredJson.flow.excluded_by_filters, 1);
-	const filteredHtml = readFileSync(join(root, "lit-search", "2026-10-15_stub_filtered.html"), "utf8");
+	const filteredHtml = readFileSync(join(root, "searches", "2026-10-15_stub_filtered.html"), "utf8");
 	assert.match(filteredHtml, /List filters/);
 	const prisma = await (await fetch(`${base}/api/runs/report`, { method: "POST", headers, body: JSON.stringify({ name: "2026-10-15_stub", kind: "prisma" }) })).json();
 	assert.equal(prisma.card.name, "2026-10-15_stub.prisma.svg");
@@ -630,7 +630,7 @@ try {
 					await new Promise<void>((resolve) => { releases.push(resolve); });
 					return { query: options.query, query_variants: null, generated: "2026-11-01T10:00:00Z", sources_used: ["arxiv"], per_source: 5, source_failures: null, sources_skipped: null, abstract_lookup_failures: null, arxiv_queries: null, openalex_queries: null, crossref_queries: null, semanticscholar_queries: null, code_sources_used: null, code_queries: null, author_scope: null, grouping: null, grouping_by_query: null, source_counts: null, flow: null, access_counts: null, filters: {}, sort: null, results: [], dropped: [] } as never;
 				},
-				writeSearch: () => ({ htmlPath: join(root, "lit-search", "2026-11-01_bg.html"), jsonPath: join(root, "lit-search", "2026-11-01_bg.json") }),
+				writeSearch: () => ({ htmlPath: join(root, "searches", "2026-11-01_bg.html"), jsonPath: join(root, "searches", "2026-11-01_bg.json") }),
 			},
 		});
 		try {
@@ -645,8 +645,8 @@ try {
 			assert.equal((await post3("/api/settings/key", { name: "githubToken", value: "" })).keys.githubToken, false);
 			assert.equal((await fetch(`${b3}/api/settings/key`, { method: "POST", headers: h3, body: JSON.stringify({ name: "mailto", value: "x" }) })).status, 400);
 			// Indexes: counted in Settings, deleted on request (PDFs untouched).
-			mkdirSync(join(root, "lit-synthesis", "index"), { recursive: true });
-			writeFileSync(join(root, "lit-synthesis", "index", "zz_test.json"), "{}");
+			mkdirSync(join(root, "system", "index"), { recursive: true });
+			writeFileSync(join(root, "system", "index", "zz_test.json"), "{}");
 			const ixBefore = (await (await fetch(`${b3}/api/settings`, { headers: h3 })).json()).indexes;
 			assert.ok(ixBefore.count >= 1 && ixBefore.bytes >= 2);
 			assert.ok((await post3("/api/indexes/clear")).deleted >= 1);
@@ -807,7 +807,7 @@ try {
 			assert.equal(collNb.stem, "pair");
 			const collCreated = (await (await jsonPost("/api/notebook/create", { base: "@pair", sections: {}, packages: [], agents: ["paper"] })).json()) as { folder: string; file: string };
 			assert.equal(collCreated.file, "pair.py");
-			assert.match(collCreated.folder, /collections[\\/]pair[\\/]notebook$/);
+			assert.match(collCreated.folder, /collections[\\/][A-Za-z0-9_-]+[\\/]notebooks$/);
 			assert.match(readFileSync(join(collCreated.folder, "AGENTS.md"), "utf8"), /^# Collection notebook/);
 			assert.deepEqual(readLlmContext(collCreated.folder)?.papers?.map((entry) => entry.base), ["a", "b"]);
 			const updated = (await (await jsonPost("/api/collections/update", { key: "@pair", name: "Only A", papers: ["a"] })).json()).collection;

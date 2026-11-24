@@ -61,7 +61,7 @@ Models in detail: [Requirements](requirements.md). How the installed command run
 - The model groups the request's own words into keyword blocks (temperature 0) and adds no word. Code drops every term not in the request. A request in another language is translated once per concept.
 - A typed block expression, e.g. `(river OR stream) AND (bathymetry)`, is searched as typed.
 - Without a model, the request is searched at once word by word: every word must occur. If the model gives no usable proposal, these word-by-word blocks are shown for confirmation first (with **More options**: the question chain for code sources, period, journals, authors and a summary).
-- Blocks are saved per request text in `keyword-blocks.json` next to the config file (`PI_LITERATURE_REVIEW_BLOCK_CACHE`). The same request searches with the same blocks.
+- Blocks are saved per request text in `system/keyword-blocks.json` next to the config file (`PI_LITERATURE_REVIEW_BLOCK_CACHE`). The same request searches with the same blocks.
 - Defaults: last 10 years, 30 records per source, no code sources, all journals and authors.
 
 ### Search options ("+" menu)
@@ -92,7 +92,7 @@ Empty box plus ticked authors lists all their work ("Works by A and B"):
 
 ## Results
 
-A search turns the center into a results page: the request, one working line (log on click) and the list. No chat below, no input box. A follow-up search replaces the list; earlier runs stay in `lit-search/` and History.
+A search turns the center into a results page: the request, one working line (log on click) and the list. No chat below, no input box. A follow-up search replaces the list; earlier runs stay in `searches/` and History.
 
 ### Cards
 
@@ -206,7 +206,7 @@ A tick in the library only selects: the open chat, its sources and the PDF stay 
 
 ### Shared notes and notebooks
 
-Several selected papers share one folder for notes and notebooks (`<store>/collections/<id>/`: `collection.json`, `notes.md` + `img/`, `notebook/`).
+Several selected papers share one folder for notes and notebooks (`<store>/collections/<name>/`: `collection.json`, `notes/` with `notes.md` + `img/`, `notebooks/`). The folder is named after the day it was made and its papers' first authors (`2026-11-22_Du_Isikdogan_Phan`, from four papers on `2026-11-22_Du_Isikdogan_plus5`); the id in `collection.json` names it in addresses and never changes.
 
 - Made without asking on the first **Open notes editor** or **Open notebook** over these papers. Folder name from first authors and years (`vos2023-calvillo2025`), title from the papers' short labels ("Vos et al. 2023 · Calvillo et al. 2025").
 - Found again by exactly the same set of papers: tick them again and open notes or notebook. One paper more or less is another set and another folder. Also listed under **History → Notes / Notebooks** ("2 papers").
@@ -244,7 +244,7 @@ A PDF the library already holds byte for byte is not copied again: the library o
 - Waits between two PDFs while a chat, report, index or download job runs.
 - Rail: "indexing n/m" with a bar under **Library**. An unindexed PDF says so in its tooltip only.
 - PDFs without text are not retried until the file changes.
-- The index lives in `lit-synthesis/index/` of the store; nothing is written into PDF folders. Details: [Synthesis](synthesis.md#index).
+- The index lives in `system/index/` of the store; nothing is written into PDF folders. Details: [Synthesis](synthesis.md#index).
 
 ### Answers
 
@@ -311,9 +311,12 @@ One note per library paper, written beside its PDF.
 
 | Item | Where |
 |---|---|
-| Note | `<store>/notes/<paper>/notes.md`: front matter (paper, DOI, title from the library; background; updated), then Markdown |
-| Images | `<store>/notes/<paper>/img/`, `p<page>-<n>.png` for PDF clips, `pasted-<n>.<ext>` |
+| Paper folder | `<store>/papers/<paper>/`, named from the paper's record: year, first author, first title words (`2019_Vos_CoastSat_A_Google_Earth_Engine_enabled`); the PDF's name when there is no record. One folder per paper: every copy of its PDF in the library shares it. `paper.json` holds title, authors, year, DOI and the paths of the copies |
+| Note | `<store>/papers/<paper>/notes/notes.md`: front matter (paper, DOI, title from the library; background; updated), then Markdown |
+| Images | `<store>/papers/<paper>/notes/img/`, `p<page>-<n>.png` for PDF clips, `pasted-<n>.<ext>` |
 | Folder name | the paper's library name; a renamed PDF finds its note again by DOI |
+
+Notes written before this layout (`<store>/notes/<paper>/`) move to their paper folder at the next start: copied, then set aside under `<store>/system/old-layout/`, nothing deleted. Two notes of one paper become one (the second below the first, under a heading). `<store>/system/migration.log` lists what went where.
 
 Markdown subset: `#` to `###`, paragraphs, `**bold**`, `*italic*`, `` `code` ``, links (http, https, mailto, `#page=N`), `>` quotes, `-` and `1.` lists, GFM tables, `---`, images as `![caption](img/p4-1.png "page 4")`. An empty line between blocks is a paragraph holding `&nbsp;` (Markdown has no empty paragraph); empty lines at the end are not saved. The same module (`src/notemd.ts`, browser copy `static/notemd.mjs`) writes and reads it on both sides. Routes: `GET`/`PUT /api/notes`, `POST /api/notes/image?base=&page=`, `GET /api/notes/list`, `GET /api/notes/entries`, `POST /api/notes/delete`, `POST /api/notes/clear`, `GET /api/notes/export`?base=&format=md|html[&inline=1]`, `GET /notes/<folder>/img/<file>`.
 
@@ -349,7 +352,11 @@ Question order and wording are fixed in `src/web/dialog.ts`; the model only prop
 
 ## History
 
-- One JSON snapshot per titled conversation in the history folder next to the config file (`~/.config/pi-literature-review/history/`, Windows `%APPDATA%\pi-literature-review\history\`; `PI_LITERATURE_REVIEW_HISTORY` overrides). Written atomically after every change.
+- One JSON snapshot per titled conversation, written atomically after every change. A chat lies with its papers: on one paper in `<store>/papers/<paper>/chats/`, on several in the `chats/` part of their collection folder (made when there is none), on a library folder ticked as a whole in `<store>/collections/folder_<name>/chats/`, on the whole library in `<store>/collections/library/chats/`. A chat whose papers change moves along. Searches lie in `searches/chats/` next to the config file (`~/.config/pi-literature-review/searches/chats/`, Windows `%APPDATA%\pi-literature-review\searches\chats\`; `PI_LITERATURE_REVIEW_HISTORY` overrides), as do chats on papers that left the library.
+- Paper reports written in the browser lie in the `reports/` part of the same folder as their chat. Their address (`/files/lit-synthesis/<name>`) does not change; the name is looked up in every report folder.
+- Chats and reports written before this layout move to their folders at the next start (`<store>/system/migration.log`).
+- Folder buttons: the chat bar, the notes head and the notebook head each have a folder button that shows the paper's (or collection's) folder part in the file manager. The PDF panel's head has a button that copies the shown library PDF into its paper's folder (green once the copy is there; a click then shows the folder).
+- A collection can be renamed in the Notes and Notebooks lists of the History (pencil): its folder is then named after the day it was made and the name. `paper.txt` in a paper folder holds the PDF's text page by page (from the index, written with the first note, chat or notebook).
 - Each stage block has its own History: searches under stage 1, chats and reports under stage 2. Newest ten, the rest behind **Show all n**.
 - Sorted by the start of the last search or report; opening an entry does not move it.
 - Names: the request or question; "Report: ..." for reports; a one-PDF chat by its paper ("Lee and Kim 2021 · Title").

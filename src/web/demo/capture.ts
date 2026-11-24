@@ -36,7 +36,7 @@ if (process.argv[1] && process.argv[1].endsWith("capture.ts")) {
 	if (match.matched.length !== 1) throw new Error(`the recording library must hold exactly one verified paper (found ${match.matched.length})`);
 	const paper = match.matched[0];
 	const bytes = readFileSync(paper.file);
-	const index = JSON.parse(readFileSync(join(root, "lit-synthesis", "index", `${paper.base}.json`), "utf8"));
+	const index = JSON.parse(readFileSync(join(root, "system", "index", `${paper.base}.json`), "utf8"));
 	const conversation = JSON.parse(readFileSync(conversationFile, "utf8"));
 	const answers = (conversation.dialog.messages as Array<Record<string, any>>)
 		.filter((message) => message.role === "answer" && message.answer?.answer?.grounded)

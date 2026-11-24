@@ -20,6 +20,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { storePlaces } from "./store.ts";
 
 /** Deepest folder level read below a PDF folder. */
 export const MAX_DEPTH = 8;
@@ -87,7 +88,7 @@ export function inboxDir(root: string): string {
 
 /** The metadata store. */
 export function metaDir(root: string): string {
-	return join(root, "meta");
+	return storePlaces(root).meta;
 }
 
 /** Twin file in the store for a PDF path. Pure. */

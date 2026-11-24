@@ -40,6 +40,31 @@ All notable changes to this package are listed here. The format follows
   + the `<` key writes a right arrow, with Shift a left one.
 - Clip from the PDF: Ctrl+Shift+S starts it, and the PDF pages turn
   grey while a clip is awaited.
+- One folder per paper: notes and notebooks now live together in
+  `papers/<paper>/` (`notes/`, `notebooks/`, `paper.json`) below the
+  config folder, named from the paper's record (year, first author,
+  title words). Every copy of a paper in the library shares the folder.
+  Shared folders over several papers are named after the day and the
+  first authors. Existing notes and notebooks move at the next start:
+  they are copied, the old folders are set aside under
+  `system/old-layout/`, nothing is deleted.
+- The config folder is ordered by content: `papers/`, `collections/`,
+  `searches/`, `inbox/`, `system/` (index, metadata, saved keyword
+  blocks). The old folders (`lit-search/`, `lit-synthesis/`, `meta/`,
+  `history/` ...) are renamed at the first start.
+- Settings: **Papers & collections** can be moved to another folder
+  (copied, compared, then removed at the old place).
+- Folder buttons for chat, notes and notebook; a button in the PDF
+  panel copies the PDF into its paper's folder; `paper.txt` there holds
+  the PDF's text for AI tools; collections can be renamed in the
+  History.
+- Chats and paper reports from the browser lie with their papers too
+  (`chats/` and `reports/` in the paper's or collection's folder; one
+  folder for the whole library, one per library folder ticked as a
+  whole). Existing ones move at the next start. Reports from the
+  terminal go to the same folders.
+- Notebook sandbox: the notebook can read the rest of its paper folder
+  (the note), and still write only to `notebooks/`.
 - The rail remembers its opened lists (History, Library, library
   folders) per browser; the two stage blocks start closed.
 - The web interface asks for port 37619 first (a free port when it is

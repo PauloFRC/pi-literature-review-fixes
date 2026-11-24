@@ -16,6 +16,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join } from "node:path";
 
 import type { ReferenceEntry } from "./synthesis.ts";
+import { storePlaces } from "./store.ts";
 
 /** Schema 2: rounds MAY carry a scope and citation sites. Files written
  * under schema 1 are still read; the fields are additive. */
@@ -125,7 +126,7 @@ export function realProtocolDeps(): ProtocolDeps {
  * of the round's timestamp), matching writeRunOutputs' date handling. */
 export function protocolLogPath(root: string, dateIso10: string, base: string, suffix = 0): string {
 	const name = suffix > 1 ? `${dateIso10}_${base}_${suffix}.json` : `${dateIso10}_${base}.json`;
-	return join(root, "lit-synthesis", "protocols", name);
+	return join(storePlaces(root).protocols, name);
 }
 
 /* ------------------------------------------------------------------ *
@@ -135,7 +136,7 @@ export function protocolLogPath(root: string, dateIso10: string, base: string, s
 /** Marker file remembering the session's current scope. The date-anchored
  * protocol filename pattern never matches it. */
 export function currentScopePath(root: string): string {
-	return join(root, "lit-synthesis", "protocols", "current-scope.json");
+	return join(storePlaces(root).protocols, "current-scope.json");
 }
 
 export interface CurrentScope {
@@ -290,7 +291,7 @@ export function loadRounds(
 	onWarn: (message: string) => void,
 ): { rounds: Round[]; files: string[] } {
 	if (!session) return { rounds: [], files: [] };
-	const dir = join(root, "lit-synthesis", "protocols");
+	const dir = storePlaces(root).protocols;
 	const pattern = new RegExp(`^\\d{4}-\\d{2}-\\d{2}_${escapeRegExp(base)}(_\\d+)?\\.json$`);
 	const names = deps.list(dir).filter((name) => pattern.test(name)).sort();
 	const rounds: Round[] = [];

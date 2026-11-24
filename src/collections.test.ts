@@ -29,12 +29,25 @@ try {
 	const made = createCollection(store, "Shoreline methods", papers, now);
 	assert.equal(made.id, "shoreline-methods");
 	assert.equal(made.created, now.toISOString());
+	// The folder is named after the day and the members, not after the id.
+	const folder = join(store, "collections", "2026-11-20_Vos_2023_Calvillo_2024");
+	assert.equal(collectionDir(store, made.id), folder);
+	assert.equal(JSON.parse(readFileSync(join(folder, "collection.json"), "utf8")).id, "shoreline-methods");
+	assert.equal(collectionDir(store, "nope"), null);
 	// The same name again gets its own id.
 	assert.equal(createCollection(store, "Shoreline methods", [papers[0]], now).id, "shoreline-methods-2");
 	assert.throws(() => createCollection(store, "  ", papers), /needs a name/);
-	// A given stem names the folder; the name stays the title.
-	const stemmed = createCollection(store, "Vos et al. 2023 · Calvillo 2024", papers, now, "Vos2023-Calvillo2024");
+	// A given stem makes the id, a given folder name the folder; the name stays the title.
+	const stemmed = createCollection(store, "Vos et al. 2023 · Calvillo 2024", papers, now, "Vos2023-Calvillo2024", "2026-11-20_Vos_Calvillo");
 	assert.equal(stemmed.id, "vos2023-calvillo2024");
+	assert.equal(collectionDir(store, stemmed.id), join(store, "collections", "2026-11-20_Vos_Calvillo"));
+	// A taken folder name gets "_2"; an unsafe one is not used.
+	const again = createCollection(store, "Again", papers, now, "again", "2026-11-20_Vos_Calvillo");
+	assert.equal(collectionDir(store, again.id), join(store, "collections", "2026-11-20_Vos_Calvillo_2"));
+	const unsafe = createCollection(store, "Unsafe", [papers[1]], now, "unsafe", "../x");
+	assert.equal(collectionDir(store, unsafe.id), join(store, "collections", "2026-11-20_Calvillo_2024"));
+	deleteCollection(store, again.id);
+	deleteCollection(store, unsafe.id);
 	assert.equal(stemmed.name, "Vos et al. 2023 · Calvillo 2024");
 	deleteCollection(store, stemmed.id);
 	assert.throws(() => createCollection(store, "Empty", []), /at least one paper/);
@@ -58,12 +71,12 @@ try {
 	assert.equal(home.dir, "@shoreline-methods");
 	assert.equal(readNoteIn(home), null);
 	writeNoteIn(home, "Vos vs Calvillo [Vos, p. 4](#pdf=Vos_2023_renamed&page=4)\n", "lined");
-	const text = readFileSync(join(store, "collections", made.id, "notes.md"), "utf8");
+	const text = readFileSync(join(folder, "notes", "notes.md"), "utf8");
 	assert.match(text, /^---\ncollection: "shoreline-methods"\nname: "Coast"\npapers: "Calvillo_2024"\nbackground: "lined"\n/);
 	assert.match(readNoteIn(home)?.markdown ?? "", /\(#pdf=Vos_2023_renamed&page=4\)/);
 	const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(20)]);
 	assert.equal(saveNoteImageIn(home, png, 3).src, "img/p3-1.png");
-	assert.equal(noteImagePath(store, "@shoreline-methods", "p3-1.png"), join(store, "collections", made.id, "img", "p3-1.png"));
+	assert.equal(noteImagePath(store, "@shoreline-methods", "p3-1.png"), join(folder, "notes", "img", "p3-1.png"));
 	assert.equal(noteImagePath(store, "@../x", "p3-1.png"), null);
 	const html = exportNoteIn(home, "html");
 	assert.equal(html?.name, "Coast - notes.html");
@@ -99,13 +112,13 @@ try {
 	assert.doesNotMatch(agents, /## Rules/);
 
 	// The saved choice per paper survives a round trip.
-	const nbFolder = join(store, "collections", made.id);
+	const nbFolder = folder;
 	writeLlmContext(nbFolder, { methods: true, sections: [], papers: [{ base: "Vos_2023", sections: [{ id: "s2", title: "2 Methods" }] }] });
 	assert.deepEqual(readLlmContext(nbFolder)?.papers, [{ base: "Vos_2023", sections: [{ id: "s2", title: "2 Methods" }] }]);
 
 	// Delete removes the folder with notes and notebooks.
 	assert.equal(deleteCollection(store, made.id), true);
-	assert.equal(existsSync(join(store, "collections", made.id)), false);
+	assert.equal(existsSync(folder), false);
 	assert.equal(deleteCollection(store, made.id), false);
 	assert.deepEqual(listCollections(store).map((coll) => coll.id), ["shoreline-methods-2"]);
 } finally {

@@ -34,7 +34,7 @@ The outline comes from the PDF's bookmarks; without bookmarks from numbered head
 
 | Item | Content |
 |---|---|
-| File | `<store>/notebooks/<paper>/<author>_<year>.py`, further ones `_2`, `_3` ...; the folder is named like the paper's notes folder and follows a renamed PDF by DOI (`.paper.json`) |
+| File | `<store>/papers/<paper>/notebooks/<author>_<year>.py`, further ones `_2`, `_3` ...; the paper folder belongs to the paper (found by DOI), so a renamed PDF and every copy of the paper share it |
 | Header | `requires-python = "==<minor>.*"` (the Python uv finds), `marimo` and the ticked packages |
 | Setup cell | `import marimo as mo` and the packages' imports (`np`, `pd`, `plt`, ...), once for the whole notebook |
 | Head cell | title, authors, year, DOI or arXiv (library record), journal and citations with the date (OpenAlex, when reachable) |
@@ -78,14 +78,14 @@ Measured with local models (design log 2026-11-18): Manual mode gives a usable, 
 
 ## Sandbox (Linux)
 
-bubblewrap with: the disk read-only; `/tmp` private; hidden: `~/.ssh`, `~/.gnupg`, `~/.config`, `~/.pi`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.mozilla`, `~/.thunderbird`, `~/.local/share/keyrings`, `~/.password-store`, `~/.netrc`, `~/.git-credentials`, `~/.npmrc`, `~/.pypirc` (those present) and the whole store; writable: the paper's notebook folder, marimo's config folder, uv's cache, Python and tool folders; own process namespace (ending marimo ends everything). The network stays on (packages, data).
+bubblewrap with: the disk read-only; `/tmp` private; hidden: `~/.ssh`, `~/.gnupg`, `~/.config`, `~/.pi`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.mozilla`, `~/.thunderbird`, `~/.local/share/keyrings`, `~/.password-store`, `~/.netrc`, `~/.git-credentials`, `~/.npmrc`, `~/.pypirc` (those present) and the whole store; shown read-only: the paper's (or collection's) own folder with its note; writable: the notebook folder in it, marimo's config folder, uv's cache, Python and tool folders; own process namespace (ending marimo ends everything). The network stays on (packages, data).
 
 - Off: Settings, **Notebook sandbox**. Without bubblewrap, or on macOS and Windows, notebooks run without a sandbox: their code reaches your files like any program you start.
 - The terminal button opens your own shell outside the sandbox.
 
 ## Several papers
 
-Several selected papers share one notebook folder ([shared notes and notebooks](web.md#shared-notes-and-notebooks)): `<store>/collections/<id>/notebook/`.
+Several selected papers share one notebook folder ([shared notes and notebooks](web.md#shared-notes-and-notebooks)): `<store>/collections/<name>/notebooks/`.
 
 | Part | Behaviour |
 |---|---|

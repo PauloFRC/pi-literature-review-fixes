@@ -89,6 +89,9 @@ button.primary:hover { background: #000000; }
 .rail-list a.item.past .trash svg { width: 0.95rem; height: 0.95rem; }
 .rail-list a.item.past:hover .trash { display: inline-flex; }
 .rail-list a.item.past .trash:hover { color: var(--red); background: #f1f1ec; }
+.rail-list a.item.past .trash.rename:hover { color: var(--ink); }
+.modal .inputbox-text { width: 100%; box-sizing: border-box; margin: 0.2rem 0 0.9rem; padding: 0.4rem 0.55rem; border: 1px solid var(--line, #d6d6d0); border-radius: 6px; font: inherit; }
+#btn-pdf-copy.on { color: var(--green); }
 .rail-list details.other { margin: 0.2rem 0 0 0.4rem; font-size: 0.78rem; }
 .rail-list details.other summary { font-weight: 400; color: var(--muted); }
 .rail-list .sub { padding: 0.35rem 0.3rem 0.1rem 0.9rem; color: var(--muted); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; }

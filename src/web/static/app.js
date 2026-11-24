@@ -78,6 +78,7 @@
 	const ICON_FOLDER_BIG = '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M3 6.5h6l2 2h10v10H3z"/></svg>';
 	const ICON_TRASH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>';
 	const ICON_FOLDER = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M3 6.5h6l2 2h10v10H3z"/></svg>';
+	const ICON_PENCIL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l1-4L16.5 4.5a1.8 1.8 0 0 1 2.5 0l.5.5a1.8 1.8 0 0 1 0 2.5L8 19z"/><path d="M14.5 6.5l3 3"/></svg>';
 
 	/* ---------------- rendering the conversation ---------------- */
 	function lineHtml(line) {
@@ -469,6 +470,25 @@
 			box.oncancel = (event) => { event.preventDefault(); done(false); };
 			box.showModal();
 			box.querySelector("[data-ok=\"1\"]").focus();
+		});
+	}
+
+	/** A small window with one line of text to edit. Resolves the text,
+	 * or null when the user leaves it (Cancel, Esc). */
+	function inputBox(title, value, okLabel) {
+		return new Promise((resolve) => {
+			let box = document.getElementById("inputbox");
+			if (!box) { box = document.createElement("dialog"); box.id = "inputbox"; box.className = "modal"; document.body.appendChild(box); }
+			box.innerHTML = `<h3>${esc(title)}</h3><input type="text" class="inputbox-text" maxlength="120" aria-label="${esc(title)}"><div class="modal-actions"><button type="button" class="primary" data-ok="1">${esc(okLabel)}</button><button type="button" data-ok="0">Cancel</button></div>`;
+			const field = box.querySelector("input");
+			field.value = value;
+			const done = (ok) => { box.close(); resolve(ok ? field.value : null); };
+			box.onclick = (event) => { const button = event.target.closest("[data-ok]"); if (button) done(button.dataset.ok === "1"); };
+			box.onkeydown = (event) => { if (event.key === "Enter" && event.target === field) { event.preventDefault(); done(true); } };
+			box.oncancel = (event) => { event.preventDefault(); done(false); };
+			box.showModal();
+			field.focus();
+			field.select();
 		});
 	}
 
@@ -3273,7 +3293,7 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		const m = url && /^\/pdf\/([^?#]+)\.pdf/i.exec(unbase(url));
 		return m ? decodeURIComponent(m[1]) : null;
 	}
-	function syncPaperInfoButton() { $("btn-paper-info").hidden = !panelPaperBase(); syncViewbar(); syncPanelHandle(); }
+	function syncPaperInfoButton() { $("btn-paper-info").hidden = !panelPaperBase(); syncPdfCopyButton(); syncViewbar(); syncPanelHandle(); }
 
 	/* ---------------- notepad (static/notes.js) ---------------- */
 	/** The script's own ?v= (the demo's build version), passed on to the
@@ -3718,6 +3738,34 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		try {
 			const reply = await post(`${BASE}/api/notebook/head`, { base: nb.base, file: nb.file });
 			toast(reply.changed ? "Paper details inserted at the top; marimo reloads the notebook" : "The paper details are already at the top");
+		} catch (error) { toast(error.message); }
+	});
+	$("btn-chat-folder").addEventListener("click", async () => {
+		try { await post(`${BASE}/api/work/reveal`, { kind: "chat" }); } catch (error) { toast(error.message); }
+	});
+	// The PDF shown in the panel goes into its paper's folder (a copy; the
+	// button is filled once the copy is there).
+	async function syncPdfCopyButton() {
+		const base = panelPaperBase();
+		const button = $("btn-pdf-copy");
+		button.hidden = !base || isDemo();
+		button.classList.remove("on");
+		if (button.hidden) return;
+		try {
+			const state = await get(`${BASE}/api/paper/pdf-copy?base=${encodeURIComponent(base)}`);
+			if (panelPaperBase() !== base) return;
+			button.classList.toggle("on", Boolean(state.copied));
+			button.title = state.copied ? "This PDF is in the paper's folder (click shows the folder)" : "Copy this PDF into the paper's folder";
+		} catch { /* the button stays as it is */ }
+	}
+	$("btn-pdf-copy").addEventListener("click", async () => {
+		const base = panelPaperBase();
+		if (!base) return;
+		try {
+			const result = await post(`${BASE}/api/paper/pdf-copy`, { base });
+			if (result.already) await post(`${BASE}/api/reveal`, { path: result.folder });
+			else toast(`PDF copied to ${result.folder}`);
+			syncPdfCopyButton();
 		} catch (error) { toast(error.message); }
 	});
 	$("btn-nb-folder").addEventListener("click", async () => {
@@ -4238,7 +4286,7 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 			const extra = [entry.papers.length > 1 ? plural(entry.papers.length, "paper") : "", kind === "notebooks" && entry.notebooks > 1 ? plural(entry.notebooks, "notebook") : ""].filter(Boolean).join(" · ");
 			const tip = entry.open ? `${entry.title}${entry.running ? " · running" : ""}` : `${entry.title} · the PDF is no longer in the library`;
 			const current = entry.open && entry.open === open;
-			return `<a class="item past work ${entry.open ? "" : "gone"} ${current ? "current" : ""}" data-work-key="${esc(entry.key)}"${entry.open ? ` data-work-open="${esc(entry.open)}"` : ""} title="${esc(tip)}"><span>${entry.running ? '<i class="dot" title="Running"></i>' : ""}${esc(entry.label)}</span><small>${esc(when(entry.updated))}${extra ? ` · ${esc(extra)}` : ""}</small><span class="acts"><button type="button" class="trash" data-work-del="${esc(entry.key)}" title="Delete ${kind === "notes" ? "these notes" : "this notebook folder"}" aria-label="Delete">${trash}</button></span></a>`;
+			return `<a class="item past work ${entry.open ? "" : "gone"} ${current ? "current" : ""}" data-work-key="${esc(entry.key)}"${entry.open ? ` data-work-open="${esc(entry.open)}"` : ""} title="${esc(tip)}"><span>${entry.running ? '<i class="dot" title="Running"></i>' : ""}${esc(entry.label)}</span><small>${esc(when(entry.updated))}${extra ? ` · ${esc(extra)}` : ""}</small><span class="acts">${entry.key.startsWith("@") ? `<button type="button" class="trash rename" data-work-rename="${esc(entry.key)}" data-name="${esc(entry.label)}" title="Rename this collection (its folder is named after it)" aria-label="Rename">${ICON_PENCIL}</button>` : ""}<button type="button" class="trash" data-work-del="${esc(entry.key)}" title="Delete ${kind === "notes" ? "these notes" : "this notebook folder"}" aria-label="Delete">${trash}</button></span></a>`;
 		};
 		const all = historyAll.has(kind) || entries.length <= HISTORY_SHORT + 2;
 		const shown = all ? entries : entries.filter((entry, i) => i < HISTORY_SHORT || (entry.open && entry.open === open) || entry.running);
@@ -4351,6 +4399,18 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 				showReport(`${BASE}/files/lit-search/${encodeURIComponent(file)}`, file);
 				setPopup(true);
 			} catch (error) { toast(error.message); } finally { rep.disabled = false; }
+			return;
+		}
+		const workRename = event.target.closest("button[data-work-rename]");
+		if (workRename) {
+			event.preventDefault();
+			event.stopPropagation();
+			const name = await inputBox("Rename the collection", workRename.dataset.name || "", "Rename");
+			if (name === null || !name.trim() || name.trim() === workRename.dataset.name) return;
+			try {
+				await post(`${BASE}/api/collections/rename`, { key: workRename.dataset.workRename, name: name.trim() });
+				loadWork();
+			} catch (error) { toast(error.message); }
 			return;
 		}
 		const workDel = event.target.closest("button.trash[data-work-del]");
@@ -4932,11 +4992,45 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 			// Without a folder window the path is typed.
 			$("set-folder-path").hidden = data.canPick;
 			$("btn-folder-add").hidden = data.canPick;
+			$("set-work").innerHTML = `<div class="folder"><span title="${esc(data.workHome)}">${esc(data.workHome)}</span><button type="button" class="ibtn" data-reveal-folder="${esc(data.workHome)}" title="Show in the file manager" aria-label="Show in the file manager">${ICON_REVEAL}</button></div>`;
+			$("btn-work-back").hidden = !data.workMoved;
+			$("set-work-path").hidden = data.canPick;
+			$("btn-work-go").hidden = data.canPick;
+			$("btn-work-move").hidden = !data.canPick;
+			state.canPickFolder = data.canPick;
 			$("set-store").innerHTML = `<div class="folder"><span title="${esc(data.store)}">${esc(data.store)}</span><button type="button" class="ibtn" data-reveal-folder="${esc(data.store)}" title="Show in the file manager" aria-label="Show in the file manager">${ICON_REVEAL}</button></div>`;
 		} catch (error) {
 			$("set-error").textContent = error.message;
 		}
 	}
+	$("set-work").addEventListener("click", (event) => {
+		const reveal = event.target.closest("[data-reveal-folder]");
+		if (reveal) post(BASE + "/api/reveal", { path: reveal.dataset.revealFolder }).catch((error) => toast(error.message));
+	});
+	/** Move papers/ and collections/ to `path` ("" = back into the config
+	 * folder) after the user confirmed it. */
+	async function moveWork(path) {
+		const ok = await confirmBox(
+			path ? "Move papers and collections?" : "Move papers and collections back?",
+			path ? `They are copied to ${path}, checked, and then removed from where they are now.` : "They are copied into the config folder, checked, and then removed from where they are now.",
+			"Move",
+		);
+		if (!ok) return;
+		$("set-error").textContent = "";
+		try {
+			const result = await post(BASE + "/api/work/move", { path });
+			toast(result.moved ? `Moved ${result.moved.files} file${result.moved.files === 1 ? "" : "s"}.` : "They are there already.");
+		} catch (error) { $("set-error").textContent = error.message; }
+		loadFolders();
+	}
+	$("btn-work-move").addEventListener("click", async () => {
+		try {
+			const picked = await post(BASE + "/api/folders/pick", { purpose: "work" });
+			if (picked.path) await moveWork(picked.path);
+		} catch (error) { $("set-error").textContent = error.message; }
+	});
+	$("btn-work-go").addEventListener("click", () => { const path = $("set-work-path").value.trim(); if (path) moveWork(path); });
+	$("btn-work-back").addEventListener("click", () => moveWork(""));
 	$("set-store").addEventListener("click", (event) => {
 		const reveal = event.target.closest("[data-reveal-folder]");
 		if (reveal) post(BASE + "/api/reveal", { path: reveal.dataset.revealFolder }).catch((error) => toast(error.message));

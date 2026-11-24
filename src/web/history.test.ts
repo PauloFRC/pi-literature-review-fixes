@@ -5,12 +5,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { DialogState } from "./dialog.ts";
-import { clearConversations, conversationFiles, deleteConversation, historyDir, listConversations, loadConversation, newConversationId, saveConversation, type StoredConversation } from "./history.ts";
+import {
+	clearConversations, clearConversationsIn, conversationFiles, deleteConversation, deleteConversationIn, historyDir, listConversations, listConversationsIn,
+	loadConversation, loadConversationIn, newConversationId, saveConversation, saveConversationAt, type StoredConversation,
+} from "./history.ts";
+import { reportDirs, reportFile } from "./files.ts";
+import { mkdirSync } from "node:fs";
 
 // ---- folder: next to the configuration file, env override wins ----
-assert.equal(historyDir("linux", {}, "/home/u"), "/home/u/.config/pi-literature-review/history");
-assert.equal(historyDir("linux", { XDG_CONFIG_HOME: "/cfg" }, "/home/u"), "/cfg/pi-literature-review/history");
-assert.equal(historyDir("win32", { APPDATA: "C:\\Users\\u\\AppData\\Roaming" }, "C:\\Users\\u"), join("C:\\Users\\u\\AppData\\Roaming", "pi-literature-review", "history"));
+assert.equal(historyDir("linux", {}, "/home/u"), "/home/u/.config/pi-literature-review/searches/chats");
+assert.equal(historyDir("linux", { XDG_CONFIG_HOME: "/cfg" }, "/home/u"), "/cfg/pi-literature-review/searches/chats");
+assert.equal(historyDir("win32", { APPDATA: "C:\\Users\\u\\AppData\\Roaming" }, "C:\\Users\\u"), join("C:\\Users\\u\\AppData\\Roaming", "pi-literature-review", "searches", "chats"));
 assert.equal(historyDir("linux", { PI_LITERATURE_REVIEW_HISTORY: "/elsewhere/h" }, "/home/u"), "/elsewhere/h");
 
 // ---- a one-PDF chat: its paper, first question and question count ----
@@ -82,6 +87,35 @@ try {
 	assert.equal(clearConversations(dir), 3);
 	assert.deepEqual(readdirSync(dir).sort(), ["notes.txt"]);
 	assert.equal(clearConversations(join(dir, "missing")), 0);
+
+	// Conversations kept in several folders (one per paper or collection).
+	const paperChats = join(dir, "papers", "2019_Vos", "chats");
+	const sharedChats = join(dir, "collections", "library", "chats");
+	const kept = (id: string, started: string): StoredConversation => ({ version: 1, id, started, updated: started, root: dir, chatSession: "s", title: `Chat: ${id}`, dialog: { step: "ask", messages: [], trail: [], answers: {} } as unknown as DialogState });
+	saveConversationAt(paperChats, kept("a", "2026-11-01T10:00:00.000Z"), [paperChats, sharedChats]);
+	saveConversationAt(sharedChats, kept("b", "2026-11-02T10:00:00.000Z"), [paperChats, sharedChats]);
+	assert.deepEqual(listConversationsIn([paperChats, sharedChats, join(dir, "none")]).conversations.map((entry) => entry.id), ["b", "a"]);
+	assert.equal(loadConversationIn([paperChats, sharedChats], "b")?.title, "Chat: b");
+	assert.equal(loadConversationIn([paperChats], "b"), null);
+	// Its papers changed: saved in the other folder, gone from the first.
+	saveConversationAt(sharedChats, kept("a", "2026-11-01T10:00:00.000Z"), [paperChats, sharedChats]);
+	assert.deepEqual(readdirSync(paperChats), []);
+	assert.deepEqual(readdirSync(sharedChats).sort(), ["a.json", "b.json"]);
+	assert.equal(deleteConversationIn([paperChats, sharedChats], "a"), true);
+	assert.equal(deleteConversationIn([paperChats, sharedChats], "a"), false);
+	assert.equal(clearConversationsIn([paperChats, sharedChats]), 1);
+
+	// Paper reports: found by name in any report folder, old place included.
+	for (const folder of [join(dir, "lit-synthesis"), join(dir, "papers", "2019_Vos", "reports"), join(dir, "collections", "library", "reports")]) mkdirSync(folder, { recursive: true });
+	writeFileSync(join(dir, "papers", "2019_Vos", "reports", "r1.html"), "one");
+	writeFileSync(join(dir, "collections", "library", "reports", "r2.html"), "two");
+	writeFileSync(join(dir, "lit-synthesis", "r0.html"), "old");
+	assert.equal(reportDirs(dir).length, 3);
+	assert.equal(reportFile(dir, "r1.html"), join(dir, "papers", "2019_Vos", "reports", "r1.html"));
+	assert.equal(reportFile(dir, "r2.html"), join(dir, "collections", "library", "reports", "r2.html"));
+	assert.equal(reportFile(dir, "r0.html"), join(dir, "lit-synthesis", "r0.html"));
+	assert.equal(reportFile(dir, "../r1.html"), null);
+	assert.equal(reportFile(dir, "nope.html"), null);
 } finally {
 	rmSync(dir, { recursive: true, force: true });
 }

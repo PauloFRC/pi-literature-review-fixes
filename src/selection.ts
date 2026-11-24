@@ -26,6 +26,7 @@ import { twinSaver } from "./library.ts";
 import { lastDownloadDir } from "./config.ts";
 import { type AccessInfo, lookupAccessByDoi } from "./sources/openalex.ts";
 import { asciiPart, contactMailto, errorName, firstAuthorLastName, userAgentHeader } from "./types.ts";
+import { storePlaces } from "./store.ts";
 
 const DOWNLOAD_TIMEOUT_MS = 30_000; // per GET request
 const FETCH_PAUSE_MS = 300; // between papers; stay polite to the free servers
@@ -187,7 +188,7 @@ export function buildSidecarIndex(payloads: unknown[]): Map<string, SidecarEntry
 /** Read every lit-search/*.json sidecar under the root. Unreadable files are
  * warned about and skipped -- they never abort a fetch run. */
 export function loadSidecarIndex(root: string, onWarn: (message: string) => void): Map<string, SidecarEntry> {
-	const dir = join(root, "lit-search");
+	const dir = storePlaces(root).searches;
 	const payloads: unknown[] = [];
 	let names: string[] = [];
 	try {
