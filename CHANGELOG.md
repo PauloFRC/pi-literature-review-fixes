@@ -26,6 +26,20 @@ All notable changes to this package are listed here. The format follows
   the note stays one running text.
 - Notes editor: empty lines between paragraphs are kept when a note
   is saved and opened again (they were dropped).
+- Notes editor: lists sit close to the text around them (no empty
+  line added above and below).
+- Notes editor: Tab without a selection indents only the first line of
+  the paragraph; with text selected it indents the whole paragraphs as
+  before. Shift+Tab takes it back.
+- Notes editor: a picked picture has a square at its lower right
+  corner; dragging it changes the width, which is stored with the
+  picture. A picked picture or table can be copied, cut and pasted
+  with Ctrl+C, Ctrl+X and Ctrl+V within its note. The caret no longer
+  comes to rest inside a picture.
+- Notes editor: typed `->`, `<-`, `<->` and `=>` become arrows; Ctrl
+  + the `<` key writes a right arrow, with Shift a left one.
+- Clip from the PDF: Ctrl+Shift+S starts it, and the PDF pages turn
+  grey while a clip is awaited.
 - The rail remembers its opened lists (History, Library, library
   folders) per browser; the two stage blocks start closed.
 - The web interface asks for port 37619 first (a free port when it is

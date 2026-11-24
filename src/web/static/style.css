@@ -839,8 +839,9 @@ dialog.modal table.installrows a { display: block; font-size: 0.78rem; margin-to
 /* Enter starts the next paragraph on the next line (no blank line between
    paragraphs); lists, quotes, tables and pictures keep a line around them. */
 .notepaper p { margin: 0; }
-.notepaper ul, .notepaper ol, .notepaper blockquote, .notepaper table, .notepaper figure { margin: 0 0 var(--line-h); }
-.notepaper p + ul, .notepaper p + ol, .notepaper p + blockquote, .notepaper p + table, .notepaper p + figure, .notepaper p + hr { margin-top: var(--line-h); }
+.notepaper ul, .notepaper ol { margin: 0; }
+.notepaper blockquote, .notepaper table, .notepaper figure { margin: 0 0 var(--line-h); }
+.notepaper p + blockquote, .notepaper p + table, .notepaper p + figure, .notepaper p + hr { margin-top: var(--line-h); }
 .notepaper h1, .notepaper h2, .notepaper h3 { margin: var(--line-h) 0 calc(var(--line-h) / 2); line-height: var(--line-h); }
 .notepaper h1 { font-size: 1.5em; }
 .notepaper h2 { font-size: 1.24em; }
@@ -857,6 +858,9 @@ dialog.modal table.installrows a { display: block; font-size: 0.78rem; margin-to
 .notepaper figcaption { padding-top: 0.25rem; font-size: 0.82em; line-height: 1.3; color: #3d3d3d; font-style: italic; }
 .notepaper figcaption:empty { display: none; }
 .notepaper figure.sel, .notepaper table.sel { outline: 2px solid #4a7fc1; outline-offset: 2px; }
+.notepaper figure { position: relative; }
+.notepaper figure.sel::after { content: ""; position: absolute; right: -7px; bottom: -7px; width: 10px; height: 10px; background: #fff; border: 2px solid #4a7fc1; border-radius: 2px; cursor: nwse-resize; }
+.notepaper figure.sizing { user-select: none; }
 @media (max-width: 48rem) {
   .notes { border-right: 0; }
   .notes .notes-rail { position: static; flex: none; }
@@ -882,6 +886,9 @@ dialog.modal table.installrows a { display: block; font-size: 0.78rem; margin-to
 .notepaper p[data-indent="1"] { padding-left: 2rem; }
 .notepaper p[data-indent="2"] { padding-left: 4rem; }
 .notepaper p[data-indent="3"] { padding-left: 6rem; }
+.notepaper p[data-first="1"] { text-indent: 2rem; }
+.notepaper p[data-first="2"] { text-indent: 4rem; }
+.notepaper p[data-first="3"] { text-indent: 6rem; }
 .notepaper li > ul, .notepaper li > ol { margin: 0; }
 .notepaper ul ul { list-style-type: circle; }
 .notepaper ul ul ul { list-style-type: square; }

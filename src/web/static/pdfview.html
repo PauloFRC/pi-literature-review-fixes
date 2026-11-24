@@ -37,9 +37,13 @@ body.panning, body.panning .textLayer :is(span, br) { cursor: grabbing; }
 body.panning #pages { user-select: none; }
 /* Clip mode (notepad): a crosshair over the pages, text not selectable. */
 body.clipping .page { cursor: crosshair; }
+/* The pages turn grey while a clip is awaited; the dragged rectangle shows the page as it is. */
+body.clipping .page::after { content: ""; position: absolute; inset: 0; z-index: 4; background: rgba(60, 60, 60, 0.28); pointer-events: none; }
+body.clipping .page:has(.cliprect)::after { display: none; }
+body.clipping .page:has(.cliprect) { overflow: hidden; }
 body.clipping .textLayer { pointer-events: none; }
 body.clipping #pages { user-select: none; }
-.cliprect { position: absolute; z-index: 5; border: 2px dashed #b03a2e; background: rgba(176, 58, 46, 0.08); pointer-events: none; }
+.cliprect { position: absolute; z-index: 5; border: 2px dashed #b03a2e; box-shadow: 0 0 0 9999px rgba(60, 60, 60, 0.28); pointer-events: none; }
 .msg { margin: 20vh auto; max-width: 28rem; text-align: center; color: #555; font-size: 0.9rem; }
 </style>
 </head>

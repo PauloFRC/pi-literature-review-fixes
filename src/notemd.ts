@@ -12,17 +12,18 @@
  * **bold**, *italic*, `code`, [links](href), > quotes, - and 1. lists
  * (nested up to MAX_LEVEL), ![images](src "page N"), GFM tables, ---.
  * An indented paragraph starts with two em spaces (U+2003) per level:
- * plain text that other Markdown readers show indented too.
+ * plain text that other Markdown readers show indented too. A first-line
+ * indent follows as four en spaces (U+2002) per level.
  */
 
 export type Inline = { text: string; b?: boolean; i?: boolean; code?: boolean; href?: string };
 
 export type Block =
-	| { t: "p"; c: Inline[]; indent?: number }
+	| { t: "p"; c: Inline[]; indent?: number; first?: number }
 	| { t: "h"; level: 1 | 2 | 3; c: Inline[] }
 	| { t: "quote"; c: Inline[] }
 	| { t: "ul" | "ol"; items: Inline[][]; levels?: number[] }
-	| { t: "img"; src: string; alt: string; page?: number }
+	| { t: "img"; src: string; alt: string; page?: number; width?: number }
 	| { t: "table"; rows: Inline[][][] }
 	| { t: "hr" };
 
@@ -31,7 +32,11 @@ export type NoteMeta = Record<string, string>;
 /** Deepest list nesting and paragraph indent (0 = none). */
 export const MAX_LEVEL = 3;
 const INDENT = "\u2003\u2003";
+const FIRST = "\u2002\u2002\u2002\u2002";
 const clampLevel = (value: number) => Math.max(0, Math.min(MAX_LEVEL, Math.floor(value)));
+/** A picture's stored width in px (0 = as large as it is). */
+export const IMAGE_MIN_WIDTH = 40;
+const imageWidth = (value: number | undefined) => (value && Number.isFinite(value) && value >= IMAGE_MIN_WIDTH ? Math.min(4000, Math.round(value)) : 0);
 
 export type NoteBackground = "blank" | "lined" | "grid";
 export const NOTE_BACKGROUNDS: NoteBackground[] = ["blank", "lined", "grid"];
@@ -213,7 +218,7 @@ function blockToMd(block: Block): string {
 			// An empty line of the note: Markdown has no empty paragraph, a
 			// paragraph holding one non-breaking space stands for it.
 			if (!block.c.length) return EMPTY_LINE;
-			return INDENT.repeat(clampLevel(block.indent ?? 0)) + inlinesToMd(block.c).split("\n").map(escapeLineStart).join("  \n");
+			return INDENT.repeat(clampLevel(block.indent ?? 0)) + FIRST.repeat(clampLevel(block.first ?? 0)) + inlinesToMd(block.c).split("\n").map(escapeLineStart).join("  \n");
 		case "h": return `${"#".repeat(block.level)} ${inlinesToMd(block.c).replace(/\n/g, " ")}`;
 		case "quote": return inlinesToMd(block.c).split("\n").map((line) => `> ${escapeLineStart(line)}`.trimEnd()).join("  \n");
 		case "ul":
@@ -231,7 +236,11 @@ function blockToMd(block: Block): string {
 		}
 		case "img": {
 			const alt = block.alt.replace(/[[\]\\]/g, (char) => `\\${char}`).replace(/\n/g, " ");
-			const title = block.page ? ` "page ${block.page}"` : "";
+			// The title holds what Markdown has no place for: the PDF page
+			// of a clip and the width (px) the writer dragged the picture to.
+			const width = imageWidth(block.width);
+			const facts = [block.page ? `page ${block.page}` : "", width ? `width ${width}` : ""].filter(Boolean).join(", ");
+			const title = facts ? ` "${facts}"` : "";
 			return `![${alt}](${escapeHref(block.src)}${title})`;
 		}
 		case "table": {
@@ -290,8 +299,9 @@ export function parseNote(markdown: string): { meta: NoteMeta; blocks: Block[] }
 		if (image) {
 			let src = image[2];
 			try { src = decodeURIComponent(src); } catch { /* keep */ }
-			const page = /^page (\d+)$/.exec(image[3] ?? "");
-			blocks.push({ t: "img", src, alt: image[1].replace(/\\(.)/g, "$1"), ...(page ? { page: Number(page[1]) } : {}) });
+			const page = /^page (\d+)(?:,|$)/.exec(image[3] ?? "");
+			const width = imageWidth(Number(/(?:^|, )width (\d+)$/.exec(image[3] ?? "")?.[1]));
+			blocks.push({ t: "img", src, alt: image[1].replace(/\\(.)/g, "$1"), ...(page ? { page: Number(page[1]) } : {}), ...(width ? { width } : {}) });
 			index += 1;
 			continue;
 		}
@@ -347,7 +357,10 @@ export function parseNote(markdown: string): { meta: NoteMeta; blocks: Block[] }
 		const lead = /^((?:\u2003\u2003)+)/.exec(parts[0]);
 		const indent = lead ? clampLevel(lead[1].length / 2) : 0;
 		if (lead) parts[0] = parts[0].slice(lead[1].length);
-		blocks.push({ t: "p", c: parseInlines(joinHardBreaks(parts)), ...(indent ? { indent } : {}) });
+		const firstLead = /^((?:\u2002{4})+)/.exec(parts[0]);
+		const first = firstLead ? clampLevel(firstLead[1].length / 4) : 0;
+		if (firstLead) parts[0] = parts[0].slice(firstLead[1].length);
+		blocks.push({ t: "p", c: parseInlines(joinHardBreaks(parts)), ...(indent ? { indent } : {}), ...(first ? { first } : {}) });
 	}
 	return { meta, blocks };
 }
@@ -422,14 +435,15 @@ function listHtml(tag: "ul" | "ol", items: Inline[][], levels: number[] = []): s
 export function blocksToHtml(blocks: Block[], imageUrl: (src: string) => string = (src) => src): string {
 	return blocks.map((block) => {
 		switch (block.t) {
-			case "p": return `<p${block.indent ? ` data-indent="${clampLevel(block.indent)}"` : ""}>${inlinesToHtml(block.c) || "<br>"}</p>`;
+			case "p": return `<p${block.indent ? ` data-indent="${clampLevel(block.indent)}"` : ""}${block.first ? ` data-first="${clampLevel(block.first)}"` : ""}>${inlinesToHtml(block.c) || "<br>"}</p>`;
 			case "h": return `<h${block.level}>${inlinesToHtml(block.c)}</h${block.level}>`;
 			case "quote": return `<blockquote>${inlinesToHtml(block.c)}</blockquote>`;
 			case "ul":
 			case "ol": return listHtml(block.t, block.items, block.levels);
 			case "img": {
 				const caption = block.page ? `<a href="#page=${block.page}">${escapeHtml(block.alt)}</a>` : escapeHtml(block.alt);
-				return `<figure data-src="${escapeHtml(block.src)}"${block.page ? ` data-page="${block.page}"` : ""}><img src="${escapeHtml(imageUrl(block.src))}" alt="${escapeHtml(block.alt)}"><figcaption>${caption}</figcaption></figure>`;
+				const width = imageWidth(block.width);
+				return `<figure data-src="${escapeHtml(block.src)}"${block.page ? ` data-page="${block.page}"` : ""}${width ? ` data-width="${width}"` : ""}><img src="${escapeHtml(imageUrl(block.src))}" alt="${escapeHtml(block.alt)}"${width ? ` width="${width}"` : ""}><figcaption>${caption}</figcaption></figure>`;
 			}
 			case "table": {
 				const [head = [], ...body] = block.rows;

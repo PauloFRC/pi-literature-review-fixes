@@ -334,8 +334,9 @@ header h1.paper { font-size: 1.3rem; margin: 0.2rem 0 0.3rem; }
 header .meta { font-size: 0.85rem; color: #6b6b6b; }
 a { color: #1c1c1c; }
 h1 { font-size: 1.45rem; } h2 { font-size: 1.2rem; } h3 { font-size: 1.02rem; }
-main > p { margin: 0; }
+main > p, ul, ol { margin: 0; }
 p[data-indent="1"] { padding-left: 2rem; } p[data-indent="2"] { padding-left: 4rem; } p[data-indent="3"] { padding-left: 6rem; }
+p[data-first="1"] { text-indent: 2rem; } p[data-first="2"] { text-indent: 4rem; } p[data-first="3"] { text-indent: 6rem; }
 blockquote { margin: 1rem 0; padding-left: 0.9rem; border-left: 3px solid #c9c9c2; color: #3d3d3d; }
 code { font-family: "DejaVu Sans Mono", Consolas, monospace; font-size: 0.88em; background: #f1f1ec; padding: 0 0.2em; }
 table { border-collapse: collapse; margin: 1rem 0; } th, td { border: 1px solid #c9c9c2; padding: 0.15rem 0.55rem; text-align: left; vertical-align: top; } th { background: #f4f4f0; }

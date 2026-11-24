@@ -13,6 +13,8 @@ const blocks: Block[] = [
 	{ t: "quote", c: [{ text: "Acquisition has operated continuously since late 2021. " }, { text: "Blanch et al. 2026, p. 4", href: "#page=4" }] },
 	{ t: "img", src: "img/p4-1.png", alt: "Blanch et al. 2026, p. 4 [Fig. 2]", page: 4 },
 	{ t: "img", src: "img/pasted 1.png", alt: "pasted" },
+	{ t: "img", src: "img/p5-1.png", alt: "sized clip", page: 5, width: 320 },
+	{ t: "img", src: "img/pasted 2.png", alt: "sized", width: 250 },
 	{ t: "table", rows: [[[{ text: "Site" }], [{ text: "MAE" }]], [[{ text: "ELB" }], [{ text: "0.96 | cm" }]], [[{ text: "LAU" }], []], [[{ text: "a\\|b \\" }], [{ text: "x\\|y | z\\", code: true }]]] },
 	{ t: "hr" },
 	{ t: "p", c: [{ text: "See " }, { text: "the paper", href: "https://doi.org/10.5194/hess-30-797-2026" }, { text: " - done" }] },
@@ -20,6 +22,7 @@ const blocks: Block[] = [
 	{ t: "ul", items: [[{ text: "top" }], [{ text: "nested" }], [{ text: "deeper" }], [{ text: "back" }]], levels: [0, 1, 2, 0] },
 	{ t: "ol", items: [[{ text: "one" }], [{ text: "one.a" }], [{ text: "one.b" }], [{ text: "two" }]], levels: [0, 1, 1, 0] },
 	{ t: "p", c: [{ text: "indented twice" }], indent: 2 },
+	{ t: "p", c: [{ text: "first line in" }], indent: 1, first: 2 },
 ];
 const meta = { paper: "Blanch_2026", doi: "10.5194/hess-30-797-2026", title: "AI image-based \"method\"", background: "grid" };
 const markdown = noteToMarkdown(meta, blocks);
@@ -35,7 +38,8 @@ assert.match(markdown, /\| ELB \| 0\.96 \\\| cm \|/);
 // Nested lists and indents as written.
 assert.match(markdown, /\n- top\n  - nested\n    - deeper\n- back\n/);
 assert.match(markdown, /\n1\. one\n   1\. one\.a\n   2\. one\.b\n2\. two\n/);
-assert.match(markdown, /\n\u2003\u2003\u2003\u2003indented twice\n$/);
+assert.match(markdown, /\n\u2003\u2003\u2003\u2003indented twice\n/);
+assert.match(markdown, /\n\u2003\u2003\u2002{8}first line in\n$/);
 assert.match(blocksToHtml([{ t: "ul", items: [[{ text: "a" }], [{ text: "b" }], [{ text: "c" }]], levels: [0, 1, 0] }]), /^<ul><li>a<ul><li>b<\/li><\/ul><\/li><li>c<\/li><\/ul>$/);
 // A level never jumps more than one below the item before it.
 assert.deepEqual(parseNote("- a\n      - b\n").blocks, [{ t: "ul", items: [[{ text: "a" }], [{ text: "b" }]], levels: [0, 1] }]);

@@ -387,6 +387,13 @@ pagesBox.addEventListener("pointerdown", (event) => {
 	addEventListener("pointerup", up);
 });
 addEventListener("keydown", (event) => { if (event.key === "Escape") endClip(null); });
+// Ctrl+Shift+S with the focus in the viewer: handed to the page around it
+// (the notepad starts or ends a clip there).
+addEventListener("keydown", (event) => {
+	if (!(event.ctrlKey || event.metaKey) || !event.shiftKey || event.altKey || event.key.toLowerCase() !== "s" || parent === window) return;
+	event.preventDefault();
+	try { parent.document.dispatchEvent(new parent.KeyboardEvent("keydown", { key: "S", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true })); } catch { /* another origin around the viewer */ }
+});
 
 window.plrViewer = {
 	clip() {

@@ -8,7 +8,7 @@
    and passes the few things it shares (createNotes(app)). */
 
 const query = new URL(import.meta.url).search;
-const { blocksToHtml, MAX_LEVEL, noteToMarkdown, parseNote, safeHref } = await import(`./notemd.mjs${query}`);
+const { blocksToHtml, IMAGE_MIN_WIDTH, MAX_LEVEL, noteToMarkdown, parseNote, safeHref } = await import(`./notemd.mjs${query}`);
 
 const SAVE_DELAY_MS = 800;
 /** Typing within this time is one undo step. */
@@ -40,11 +40,11 @@ const TOOLS = [
 	["ul", svg('<path d="M10 7h10M10 12h10M10 17h10"/><circle cx="5" cy="7" r="1" fill="currentColor"/><circle cx="5" cy="12" r="1" fill="currentColor"/><circle cx="5" cy="17" r="1" fill="currentColor"/>'), "List (- and a space; Enter twice ends it)"],
 	["ol", svg('<path d="M10 7h10M10 12h10M10 17h10"/><path d="M4 5.5l1.2-.7v4M3.8 13.3c.4-.6 1.9-.7 1.9.4 0 .8-1.9 1.6-1.9 2.3h2" stroke-width="1.3"/>'), "Numbered list (1. and a space; Enter twice ends it)"],
 	["outdent", svg('<path d="M11 6h9M11 12h9M11 18h9M7 9l-3 3 3 3"/>'), "Outdent (Shift+Tab)"],
-	["indent", svg('<path d="M11 6h9M11 12h9M11 18h9M4 9l3 3-3 3"/>'), "Indent (Tab); in a list it nests the item"],
+	["indent", svg('<path d="M11 6h9M11 12h9M11 18h9M4 9l3 3-3 3"/>'), "Indent (Tab): the first line, with text selected the whole block; in a list it nests the item"],
 	["table", svg('<rect x="3.5" y="5" width="17" height="14" rx="1"/><path d="M3.5 10h17M3.5 14.5h17M9.5 5v14M15 5v14"/>', 1.6), "Table tools"],
 	["hr", svg('<path d="M4 12h16"/>'), "Divider line"],
 	["|"],
-	["clip", svg('<path d="M3 8.5A1.5 1.5 0 0 1 4.5 7h2.3l1.5-2.2h7.4L17.2 7h2.3A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/><circle cx="12" cy="13" r="3.4"/>'), "Clip from the PDF: drag a rectangle over the page (Esc cancels)"],
+	["clip", svg('<path d="M3 8.5A1.5 1.5 0 0 1 4.5 7h2.3l1.5-2.2h7.4L17.2 7h2.3A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/><circle cx="12" cy="13" r="3.4"/>'), "Clip from the PDF (Ctrl+Shift+S): drag a rectangle over the page (Esc cancels)"],
 	["cite", svg('<path d="M7 7h4v4c0 3-1.5 5-4 6M14 7h4v4c0 3-1.5 5-4 6"/>'), "Quote the text selected in the PDF, with its page"],
 	["facts", svg('<rect x="2" y="6.5" width="15.5" height="13" rx="2"/><circle cx="6.8" cy="12.1" r="1.8"/><path d="M4.1 16.9c.5-1.4 1.5-2.1 2.7-2.1s2.2.7 2.7 2.1M11.6 10.7h3.6M11.6 13.5h3.6M11.6 16.3h2.4M20.5 1.5v5M18 4h5"/>', 1.6), "Insert the paper's details: title, authors, year, journal, DOI, citations"],
 ];
@@ -190,7 +190,7 @@ export function createNotes(app) {
 	}
 	for (const [name, value] of [["--page-w", PAGE_W], ["--page-h", PAGE_H], ["--page-gap", PAGE_GAP], ["--page-m", PAGE_MARGIN]]) paper.style.setProperty(name, `${value}px`);
 	// Every change of the text lays the pages out again, before it is drawn.
-	new MutationObserver(() => { if (paged) layoutPages(); }).observe(paper, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["data-indent", "src", "width", "height"] });
+	new MutationObserver(() => { if (paged) layoutPages(); }).observe(paper, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["data-indent", "data-first", "src", "width", "height"] });
 	paper.addEventListener("load", () => { if (paged) layoutPages(); }, true);
 	new ResizeObserver(() => { if (paged) { applyZoom(); layoutPages(); } }).observe(scrollBox);
 	if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => layoutPages());
@@ -286,7 +286,26 @@ export function createNotes(app) {
 		$("notes-tools").querySelector('[data-cmd="undo"]').disabled = !back;
 		$("notes-tools").querySelector('[data-cmd="redo"]').disabled = !forward;
 	}
-	document.addEventListener("selectionchange", () => { if (!section.hidden) { syncTools(); placeAiButton(); } });
+	document.addEventListener("selectionchange", () => { if (!section.hidden) { caretOutOfFigure(); syncTools(); placeAiButton(); } });
+	/** The caret never rests inside a picture: it goes on to the line on
+	 * the far side of where it came from (a new line when there is none). */
+	let caretWas = null;
+	function caretOutOfFigure() {
+		const selection = getSelection();
+		const node = selection.anchorNode;
+		if (!node || !paper.contains(node)) return;
+		const figure = (node.nodeType === 1 ? node : node.parentElement).closest("figure");
+		if (!figure || !paper.contains(figure) || !selection.isCollapsed) { if (!figure) caretWas = node; return; }
+		figure.contentEditable = "false";
+		const cameFromBelow = caretWas && caretWas.isConnected && (figure.compareDocumentPosition(caretWas) & Node.DOCUMENT_POSITION_FOLLOWING) && !figure.contains(caretWas);
+		let line = cameFromBelow ? figure.previousElementSibling : figure.nextElementSibling;
+		if (!line || !["P", "H1", "H2", "H3", "BLOCKQUOTE"].includes(line.tagName)) {
+			line = document.createElement("p");
+			line.innerHTML = "<br>";
+			if (cameFromBelow) figure.before(line); else figure.after(line);
+		}
+		placeCaret(line, Boolean(cameFromBelow));
+	}
 
 	/* ---------------- export ---------------- */
 	const exportMenu = $("notes-export-menu");
@@ -379,6 +398,7 @@ export function createNotes(app) {
 		const next = document.createElement(tag);
 		next.append(...[...element.childNodes].filter((child) => child.nodeName !== "UL" && child.nodeName !== "OL"));
 		if (tag === "p" && element.tagName === "P" && element.dataset.indent) next.dataset.indent = element.dataset.indent;
+		if (tag === "p" && element.tagName === "P" && element.dataset.first) next.dataset.first = element.dataset.first;
 		if (!next.firstChild) next.innerHTML = "<br>";
 		element.replaceWith(next);
 		return next;
@@ -453,7 +473,9 @@ export function createNotes(app) {
 	}
 	/** Indent (+1) or outdent (-1): list items nest under the item before
 	 * them or move out of their sublist (out of the list at the top);
-	 * lines get up to MAX_LEVEL steps of indent. */
+	 * lines get up to MAX_LEVEL steps of indent. Without a selection only
+	 * the first line of the paragraph moves (outdent takes that back first,
+	 * then the block's indent); with text selected the whole blocks move. */
 	function shiftLevel(step) {
 		const node = getSelection().anchorNode;
 		const li = node && (node.nodeType === 1 ? node : node.parentElement).closest("li");
@@ -493,23 +515,30 @@ export function createNotes(app) {
 			});
 			return;
 		}
+		const firstLine = getSelection().isCollapsed;
 		for (const top of selectedTops()) {
 			if (top.tagName !== "P" && top.tagName !== "DIV") continue;
-			const level = Math.max(0, Math.min(MAX_LEVEL, Number(top.dataset.indent || 0) + step));
-			if (level) top.dataset.indent = String(level); else delete top.dataset.indent;
+			const key = firstLine && (step > 0 || Number(top.dataset.first || 0) > 0) ? "first" : "indent";
+			const level = Math.max(0, Math.min(MAX_LEVEL, Number(top.dataset[key] || 0) + step));
+			if (level) top.dataset[key] = String(level); else delete top.dataset[key];
 		}
 	}
 	/** Text, line breaks and inline marks written right into the page (a
 	 * browser does so after everything was deleted) go into a paragraph,
 	 * so every command finds its line. */
 	function wrapLoose() {
-		const loose = [...paper.childNodes].filter((node) => node.nodeType === 3 ? node.textContent.length > 0 : node.nodeType === 1 && !BLOCK_TAGS.has(node.tagName) && node.tagName !== "IMG");
+		// White space between two blocks (the line breaks of the loaded
+		// HTML) is no text: wrapped, it would be an empty line on saving.
+		const blank = (node) => node.nodeType === 3 && !node.textContent.trim();
+		const loose = [...paper.childNodes].filter((node) => node.nodeType === 3 ? !blank(node) : node.nodeType === 1 && !BLOCK_TAGS.has(node.tagName) && node.tagName !== "IMG");
 		if (!loose.length) return;
 		keepCaret(() => {
 			let line = null;
 			for (const node of [...paper.childNodes]) {
 				const inline = node.nodeType === 3 || (node.nodeType === 1 && !BLOCK_TAGS.has(node.tagName));
 				if (!inline) { line = null; continue; }
+				// Blank text joins a line that is open, it never starts one.
+				if (!line && blank(node)) continue;
 				if (!line) { line = document.createElement("p"); node.before(line); }
 				line.appendChild(node);
 			}
@@ -721,6 +750,14 @@ export function createNotes(app) {
 				removePicked();
 				return;
 			}
+			// Ctrl+C copies it, Ctrl+X cuts it (pasted again with Ctrl+V).
+			const letter = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey ? event.key.toLowerCase() : "";
+			if (letter === "c" || letter === "x") {
+				event.preventDefault();
+				copyPicked();
+				if (letter === "x") removePicked();
+				return;
+			}
 			if (!["Shift", "Control", "Alt", "Meta"].includes(event.key)) pick(null);
 		}
 		// Backspace at the start of the line after a table, picture or line
@@ -784,7 +821,37 @@ export function createNotes(app) {
 			placeCaret(line);
 		} else document.execCommand("insertLineBreak");
 	}
-	paper.addEventListener("input", () => { wrapLoose(); changed(true); });
+	/** Typed arrows: "->" becomes a right arrow, "<-" a left one, "=>" a
+	 * double one and "<->" one pointing both ways (not inside code). Undo
+	 * gives the typed characters back. */
+	const ARROWS = [["<->", "\u2194"], ["\u2190>", "\u2194"], ["->", "\u2192"], ["<-", "\u2190"], ["=>", "\u21d2"]];
+	function typedArrow(event) {
+		if (event.inputType !== "insertText" || (event.data !== ">" && event.data !== "-")) return;
+		const selection = getSelection();
+		const node = selection.anchorNode;
+		if (!selection.isCollapsed || !node || node.nodeType !== 3 || node.parentElement.closest("code, pre")) return;
+		const before = node.textContent.slice(0, selection.anchorOffset);
+		const found = ARROWS.find(([typed]) => before.endsWith(typed));
+		if (!found) return;
+		note.pending = true;
+		commit();
+		const at = selection.anchorOffset - found[0].length;
+		node.textContent = before.slice(0, at) + found[1] + node.textContent.slice(selection.anchorOffset);
+		selection.collapse(node, at + found[1].length);
+	}
+	paper.addEventListener("input", (event) => { wrapLoose(); typedArrow(event); changed(true); });
+	// Arrows by key: on a keyboard with a "<" key of its own (German
+	// and others) Ctrl + that key writes a right arrow and with Shift a
+	// left one; elsewhere Ctrl + ">" writes the right, Ctrl + "<" the left.
+	paper.addEventListener("keydown", (event) => {
+		if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+		const onAngleKey = event.code === "IntlBackslash";
+		const arrow = onAngleKey ? (event.shiftKey ? "\u2190" : "\u2192") : event.key === ">" ? "\u2192" : event.key === "<" ? "\u2190" : "";
+		if (!arrow) return;
+		event.preventDefault();
+		commit();
+		document.execCommand("insertText", false, arrow);
+	});
 
 	// Paste: images become files of the note; formatted text keeps only what
 	// a note can hold (blocks of notemd), nothing else from the source page.
@@ -800,6 +867,17 @@ export function createNotes(app) {
 		const html = data.getData("text/html");
 		event.preventDefault();
 		commit();
+		// A table or picture copied here as a whole comes back as it was.
+		if (copied && copied.base === note.base && data.getData("text/plain").trim() === copied.plain) {
+			const holder = document.createElement("div");
+			holder.innerHTML = copied.html;
+			insertBlock(holder.firstElementChild);
+			lockFigures();
+			note.pending = true;
+			changed();
+			commit();
+			return;
+		}
 		if (html) {
 			// An inert document: nothing in the pasted page runs or loads
 			// (an element of this page would fire e.g. <img onerror>).
@@ -869,6 +947,22 @@ export function createNotes(app) {
 		picked = element;
 		if (picked) picked.classList.add("sel");
 	}
+	/** The picked table or picture goes to the clipboard: as HTML and text
+	 * for other programs, and kept here so that a paste into the same note
+	 * puts back the very block (a picture's file belongs to this note). */
+	let copied = null;
+	function copyPicked() {
+		if (!picked) return;
+		const copy = picked.cloneNode(true);
+		copy.classList.remove("sel", "sizing");
+		if (!copy.getAttribute("class")) copy.removeAttribute("class");
+		const caption = copy.tagName === "FIGURE" ? (copy.querySelector("figcaption")?.textContent || "").trim() || "[picture]" : picked.innerText.trim() || "[table]";
+		copied = { html: copy.outerHTML, plain: caption, base: note.base };
+		try {
+			const item = new ClipboardItem({ "text/html": new Blob([copied.html], { type: "text/html" }), "text/plain": new Blob([copied.plain], { type: "text/plain" }) });
+			navigator.clipboard.write([item]).catch(() => { copied = null; });
+		} catch { copied = null; }
+	}
 	function removePicked() {
 		if (!picked) return;
 		const gone = picked;
@@ -889,6 +983,7 @@ export function createNotes(app) {
 		const figure = event.target.closest("figure");
 		if (figure && !event.target.closest("a")) {
 			event.preventDefault();
+			if (figure === picked && onSizeHandle(figure, event)) return sizeFigure(figure, event);
 			pick(figure);
 			paper.focus();
 			placeCaret(figure.nextElementSibling || paper, false);
@@ -896,6 +991,45 @@ export function createNotes(app) {
 		}
 		pick(null);
 	});
+
+	/** Is the pointer on the square at a picked picture's lower right corner? */
+	function onSizeHandle(figure, event) {
+		const box = figure.getBoundingClientRect();
+		return event.clientX >= box.right - 12 && event.clientY >= box.bottom - 12;
+	}
+	/** Drag the corner of a picked picture: its width follows the pointer
+	 * (the height keeps the proportion), stored with the picture. */
+	function sizeFigure(figure, down) {
+		const img = figure.querySelector("img");
+		if (!img) return;
+		commit();
+		// Width in the page's own px; `scale` is what the notes zoom makes
+		// of one such px on screen (measured, so every zoom way is covered).
+		const startScreen = img.getBoundingClientRect().width;
+		const natural = Math.round(parseFloat(getComputedStyle(img).width)) || Math.round(startScreen);
+		img.setAttribute("width", String(natural));
+		const scale = img.getBoundingClientRect().width / natural || 1;
+		const start = startScreen / scale;
+		figure.classList.add("sizing");
+		const move = (event) => {
+			const width = Math.max(IMAGE_MIN_WIDTH, Math.round(start + (event.clientX - down.clientX) / scale));
+			img.setAttribute("width", String(width));
+		};
+		const up = () => {
+			document.removeEventListener("mousemove", move);
+			document.removeEventListener("mouseup", up);
+			figure.classList.remove("sizing");
+			// A width wider than the page is drawn at the page's width.
+			const shown = Math.round(img.getBoundingClientRect().width / scale);
+			img.setAttribute("width", String(shown));
+			figure.dataset.width = String(shown);
+			note.pending = true;
+			changed();
+			commit();
+		};
+		document.addEventListener("mousemove", move);
+		document.addEventListener("mouseup", up);
+	}
 
 	/* ---------------- undo ---------------- */
 	// Steps are snapshots of the page (HTML + caret as a text offset).
@@ -1348,7 +1482,8 @@ export function createNotes(app) {
 		if (!/^img\/[^/]+$/.test(src)) return null;
 		const caption = figure.querySelector && figure.querySelector("figcaption");
 		const page = Number(figure.dataset.page || 0);
-		return { t: "img", src, alt: (caption ? caption.textContent : img.getAttribute("alt") || "").trim(), ...(page > 0 ? { page } : {}) };
+		const width = Number((figure.dataset && figure.dataset.width) || 0);
+		return { t: "img", src, alt: (caption ? caption.textContent : img.getAttribute("alt") || "").trim(), ...(page > 0 ? { page } : {}), ...(width >= IMAGE_MIN_WIDTH ? { width } : {}) };
 	}
 	/** The blocks of a container (the page, or pasted HTML). */
 	function readBlocks(root, pasted = false) {
@@ -1389,9 +1524,11 @@ export function createNotes(app) {
 					else {
 						const runs = runsOf(node);
 						const indent = Math.min(MAX_LEVEL, Number(node.dataset && node.dataset.indent) || 0);
+						const first = Math.min(MAX_LEVEL, Number(node.dataset && node.dataset.first) || 0);
 						// An empty line the writer left between blocks is kept
-						// (not in pasted text).
-						if (runs.length || !pasted) blocks.push({ t: "p", c: runs, ...(indent ? { indent } : {}) });
+						// (not in pasted text); a paragraph without content and
+						// without a line break has no height and is none.
+						if (runs.length || (!pasted && node.querySelector("br"))) blocks.push({ t: "p", c: runs, ...(indent ? { indent } : {}), ...(first ? { first } : {}) });
 					}
 				} else if (/^H[1-6]$/.test(tag)) {
 					const runs = runsOf(node);
@@ -1467,11 +1604,12 @@ export function createNotes(app) {
 	$("btn-notes-save").addEventListener("mousedown", (event) => event.preventDefault());
 	$("btn-notes-save").addEventListener("click", () => saveNow());
 	// Ctrl+S (Cmd+S) while the notes are open saves them instead of the
-	// browser's "Save page" window.
+	// browser's "Save page" window; Ctrl+Shift+S starts a clip from the PDF.
 	document.addEventListener("keydown", (event) => {
-		if (section.hidden || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "s") return;
+		if (section.hidden || !(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== "s") return;
 		event.preventDefault();
-		saveNow();
+		// With Shift: clip from the PDF (a second press ends the clip mode).
+		if (event.shiftKey) clip(); else saveNow();
 	});
 	function payload() {
 		return { base: note.base, markdown: noteToMarkdown({}, readBlocks(paper)), background: note.background };
