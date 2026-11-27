@@ -51,7 +51,7 @@ import { type AuthorFacts, lookupAuthorFacts, lookupTopWorkDoi, lookupWorkAuthor
 import { type Employment, lookupOrcidByDoi, lookupOrcidEmployments, type OrcidPerson } from "../sources/orcid.ts";
 import { EXAMPLES_SYSTEM, type ExamplePaper, examplePaperName, examplesPrompt, parseExamples } from "./examples.ts";
 import { chatPool, ensureLibrary, runChatReport, runReport, runRound, type AnsweredQuestion, type ChatAnswer, type ChatDeps, type ChatReport, type ChatReportOptions, type ChatOptions, type ReportOptions, type SynthReport } from "../synthesis.ts";
-import { ensureIndexed, libraryFiles, type LibraryMatch, type LibraryPaper, matchLibrary, realCorpusDeps } from "../corpus.ts";
+import { ensureIndexed, libraryFiles, type LibraryMatch, type LibraryPaper, matchLibrary, type PaperIndex, realCorpusDeps } from "../corpus.ts";
 import { inboxDir, pdfBase } from "../library.ts";
 import { checkEmbedModel, type DoctorState, pullEmbedModel } from "../doctor.ts";
 import { renderDigest, renderReportDigest } from "../digest.ts";
@@ -124,6 +124,7 @@ import {
 } from "./dialog.ts";
 import { Indexer } from "./indexer.ts";
 import { type NoteBackground, NOTE_BACKGROUNDS } from "../notemd.ts";
+import { CHECK_MAX_CHARS, CHECK_TIMEOUT_MS, runCheck } from "./contentcheck.ts";
 import { checkCorrection, PROOFREAD_MAX_CHARS, PROOFREAD_TIMEOUT_MS, type ProofreadMode, proofreadPrompt, systemFor } from "./proofread.ts";
 import { NOTE_IMAGE_DIR, NOTE_IMAGE_MAX_BYTES, NOTE_MAX_BYTES, NOTES_FILE, collectionNoteHome, deleteNoteIn, deletePaperNote, exportNoteIn, listNoteEntries, noteImageCount, notedBases, noteImagePath, type NoteHome, type PaperRef, paperNoteHome, readNote, readNoteIn, saveNoteImageIn, writeNoteIn } from "../notes.ts";
 import { type Collection, cleanMembers, COLLECTION_FILE, COLLECTION_MAX_PAPERS, COLLECTION_NOTEBOOK_DIR, collectionDir, collectionIdOfFolder, collectionKey, collectionsRoot, createCollection, deleteCollection, isCollectionKey, type LiveLibrary, listCollections, readCollection, renameCollection, updateCollection } from "../collections.ts";
@@ -131,14 +132,15 @@ import { FILE_TYPES, indexSummary, listLibrary, listReports, listSearchRuns, rep
 import { applyCardFilters, cardRows, describeCardFilters, hasCardFilters, parseCardFilters } from "./results.ts";
 import { revealFolder } from "./open.ts";
 import { checkTools, MarimoManager, openTerminal, uvPython } from "./marimo.ts";
-import { modelsList, relayChat, relayModelNames, sendRelayError } from "./nbrelay.ts";
-import { notebookBases, deleteNotebookFolder, listNotebookEntries, notebookFolderByDir, AGENTS_FILE, AGENTS_PARTS, type AgentsPart, agentsMarkdown, chosenPackages, collectionAgentsMarkdown, collectionHeadMarkdown, collectionMethodsText, collectionStem, ensureNotebookDir, findNotebookDir, headMarkdown, type HeadSection, isNotebookName, listNotebooks, methodsSystemText, nextNotebookName, notebookFolderBase, notebookFolderBases, notebooksIn, notebookStem, type NotebookPaper, PACKAGE_CHOICES, readLlmContext, setupNames, starterNotebookOf, withHeadMarkdown, writeLlmContext, type HeadFacts } from "../notebook.ts";
+import { modelsList, relayChat, relayModelNames, sendRelayError, type NotebookTarget } from "./nbrelay.ts";
+import { afterReply, type ContextState, firstQuestion, freshState, messageChars, serverWindow, trimForContext } from "./nbcontext.ts";
+import { notebookBases, deleteNotebookFolder, listNotebookEntries, notebookFolderByDir, AGENTS_FILE, METHODS_FILE, PROGRESS_FILE, progressTemplate, AGENTS_PARTS, type AgentsPart, agentsMarkdown, chosenPackages, collectionAgentsMarkdown, collectionHeadMarkdown, collectionMethodsText, collectionStem, ensureNotebookDir, findNotebookDir, headMarkdown, type HeadSection, isNotebookName, listNotebooks, methodsSystemText, nextNotebookName, notebookFolderBase, notebookFolderBases, notebooksIn, notebookStem, type NotebookPaper, PACKAGE_CHOICES, readLlmContext, setupNames, starterNotebookOf, withHeadMarkdown, writeLlmContext, type HeadFacts } from "../notebook.ts";
 import { CHATS_PART, collectionFolderName, ensurePaperDir, findPaperDir, folderCollectionName, paperDirs, NOTES_PART, REPORTS_PART, setWorkHome, storePlaces, workHome, writePaperText } from "../store.ts";
 import { moveWorkFolders } from "../layout.ts";
 import { migrateStore } from "../migrate.ts";
 import { collectionForPapers, libraryWorkFolder, reportPathIn as newReportPath } from "../workfolder.ts";
 import { type PaperOutline, paperOutline } from "../outline.ts";
-import { notebookModel, notebookSandbox } from "../config.ts";
+import { notebookCellsLast, notebookModel, notebookSandbox, notebookThinking } from "../config.ts";
 import { intakeFromForm, QUERY_BLOCK_MAX, QUERY_BLOCK_MIN, type SearchForm } from "./intake.ts";
 import { JobBusyError, type JobInfo, JobRunner } from "./jobs.ts";
 import { openSse, type SseConnection } from "./sse.ts";
@@ -1845,6 +1847,23 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 	};
 	/** Save a subject's choice for marimo's chat (see saveLlmContext). */
 	const saveSubjectContext = async (subject: NotebookSubject, folder: string, body: Record<string, unknown>): Promise<void> => {
+		await saveSubjectChoice(subject, folder, body);
+		await writeMethodsFile(folder);
+	};
+	/** methods.md beside the notebooks: the ticked sections, whether or not
+	 * they go to marimo's chat; removed when none is ticked. */
+	const writeMethodsFile = async (folder: string): Promise<void> => {
+		const file = join(folder, METHODS_FILE);
+		let text = "";
+		try {
+			text = await methodsFor(folder, true);
+		} catch {
+			// the PDF is unreadable: no file
+		}
+		if (text) writeFileSync(file, `${text}\n`);
+		else if (existsSync(file)) rmSync(file);
+	};
+	const saveSubjectChoice = async (subject: NotebookSubject, folder: string, body: Record<string, unknown>): Promise<void> => {
 		if (!subject.collection) return saveLlmContext(folder, subject.papers[0].pdf, body);
 		const byBase = body.sections && typeof body.sections === "object" && !Array.isArray(body.sections) ? body.sections as Record<string, unknown> : {};
 		const papers = await Promise.all(subject.papers.map(async (paper) => {
@@ -1879,11 +1898,12 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 		writeLlmContext(folder, { methods: body.methods !== false, sections });
 	};
 	/** What the relay appends to the system message of a notebook folder's
-	 * chat: the ticked method sections when switched on, else "". Read
-	 * anew on every request, so a change applies to the next message. */
-	const methodsFor = async (folder: string): Promise<string> => {
+	 * chat: the ticked method sections when switched on (or `always`), else
+	 * "". Read anew on every request, so a change applies to the next
+	 * message. */
+	const methodsFor = async (folder: string, always = false): Promise<string> => {
 		const context = readLlmContext(folder);
-		if (!context || !context.methods) return "";
+		if (!context || (!context.methods && !always)) return "";
 		// A collection's notebook folder: <store>/collections/<name>/notebooks.
 		if (dirname(dirname(folder)) === collectionsRoot(root) && basename(folder) === COLLECTION_NOTEBOOK_DIR) {
 			const id = collectionIdOfFolder(dirname(folder));
@@ -1899,6 +1919,40 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 		if (!base) return "";
 		const { nb } = notebookPaper(base);
 		return methodsSystemText(nb, await savedSections(nb.pdf, context.sections));
+	};
+	/** Context of the notebook chats: per relay key, one state per chat
+	 * (marimo's chat and its cell generator are separate chats), the
+	 * newest last. */
+	const contextStates = new Map<string, Map<string, ContextState & { at: number }>>();
+	const windowCache = new Map<string, { window: number | null; at: number }>();
+	/** The model's context window: pi's model data, else what a local
+	 * server reports (cached 5 min); null for an online API we cannot ask. */
+	const windowOf = async (target: NotebookTarget): Promise<number | null> => {
+		if (target.kind !== "openai") return null;
+		if (target.contextWindow) return target.contextWindow;
+		if (!target.local) return null;
+		const id = `${target.v1}|${target.model}`;
+		const cached = windowCache.get(id);
+		if (cached && Date.now() - cached.at < 300_000) return cached.window;
+		const window = await serverWindow(target.v1, target.model);
+		windowCache.set(id, { window, at: Date.now() });
+		return window;
+	};
+	/** The Coding Notebook LLM's context window, null when unknown. */
+	const notebookWindow = async (): Promise<number | null> => {
+		if (!provider.notebookTarget || options.demo) return null;
+		try {
+			return await windowOf(await provider.notebookTarget());
+		} catch {
+			return null;
+		}
+	};
+	/** The newest chat state of a notebook, for the head of the notebook view. */
+	const contextView = (key: string | null) => {
+		const states = key ? contextStates.get(key) : undefined;
+		if (!states?.size) return null;
+		const newest = [...states.values()].sort((a, b) => b.at - a.at)[0];
+		return { used: newest.used, window: newest.window, trimmed: newest.stage > 0, stage: newest.stage, cut: newest.cut };
 	};
 	const agentsParts = (value: unknown): AgentsPart[] => (Array.isArray(value) ? value.filter((part): part is AgentsPart => (AGENTS_PARTS as readonly string[]).includes(part as string)) : []);
 	/** AGENTS.md of a subject (a paper's or a collection's). */
@@ -1949,7 +2003,28 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 				} catch {
 					// the paper left the library or its PDF is unreadable: chat without the sections
 				}
-				return relayChat(body, target, res, abort.signal, extra);
+				const window = await windowOf(target);
+				const states = contextStates.get(key) ?? new Map<string, ContextState & { at: number }>();
+				contextStates.set(key, states);
+				let chat = "";
+				let sentChars = 0;
+				let estimate = 0;
+				const prepare = (messages: Array<Record<string, unknown>>) => {
+					chat = firstQuestion(messages);
+					const before = states.get(chat);
+					const result = trimForContext(messages, before ? { ...before, window } : freshState(chat, window));
+					states.set(chat, { ...result.state, used: before?.used ?? null, at: Date.now() });
+					while (states.size > 20) states.delete(states.keys().next().value!);
+					sentChars = messageChars(result.messages);
+					estimate = result.estimate;
+					if (result.overflow) return { messages: result.messages, error: `This chat no longer fits into the model's context (${window} tokens), even shortened. Start a new chat in marimo.` };
+					return { messages: result.messages };
+				};
+				const onReply = (reply: { promptTokens: number | null; finish: string | null }) => {
+					const state = states.get(chat);
+					if (state) states.set(chat, { ...afterReply(state, sentChars, reply.promptTokens, reply.finish, estimate), at: Date.now() });
+				};
+				return relayChat(body, target, res, abort.signal, { extra, thinking: notebookThinking(), cellsLast: notebookCellsLast(), prepare, onReply });
 			}
 			return sendRelayError(res, 404, "not supported by the notebook relay");
 		}
@@ -2316,6 +2391,8 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 				...(subject.collection ? { collection: { name: subject.collection.name, papers: subject.papers.map((paper) => paper.base) } } : {}),
 				tools,
 				sandbox: notebookSandbox(),
+				thinking: notebookThinking(),
+				window: await notebookWindow(),
 				packages: PACKAGE_CHOICES.map(({ id, preset }) => ({ id, preset })),
 				agentsParts: AGENTS_PARTS,
 				demo: Boolean(options.demo),
@@ -2359,6 +2436,8 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 			const parts = agentsParts(body.agents);
 			if (body.agents !== null && body.agents !== undefined && parts.length) {
 				writeFileSync(join(folder, AGENTS_FILE), await agentsText(subject, name, body.sections, parts));
+				// The agent's memory file, started by code (the rules tell the agent to keep it).
+				if (parts.includes("rules") && !existsSync(join(folder, PROGRESS_FILE))) writeFileSync(join(folder, PROGRESS_FILE), progressTemplate(name));
 			}
 			return json(res, 200, { folder, file: name });
 		}
@@ -2369,6 +2448,8 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 			const file = notebookFileOf(folder, body.file);
 			const source = readFileSync(join(folder!, file), "utf8");
 			const names = setupNames(PACKAGE_CHOICES.filter((choice) => source.includes(`    ${choice.importLine}\n`)));
+			// Folders made before methods.md existed get it on their next start.
+			if (!existsSync(join(folder!, METHODS_FILE))) await writeMethodsFile(folder!);
 			try {
 				return json(res, 200, await marimo.start(folder!, file, names));
 			} catch (error) {
@@ -2378,8 +2459,8 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 		if (route === "GET /api/notebook/status") {
 			const { folder } = notebookSubject(url.searchParams.get("base") ?? "");
 			const file = url.searchParams.get("file") ?? "";
-			if (!folder || !isNotebookName(file)) return json(res, 200, { file, state: "stopped", url: null, sandboxed: false, error: null, log: [] });
-			return json(res, 200, marimo.status(folder, file));
+			if (!folder || !isNotebookName(file)) return json(res, 200, { file, state: "stopped", url: null, sandboxed: false, error: null, log: [], context: null });
+			return json(res, 200, { ...marimo.status(folder, file), context: contextView(marimo.keyOf(folder, file)) });
 		}
 		if (route === "POST /api/notebook/stop") {
 			const body = (await readBody(req)) as Record<string, unknown>;
@@ -2438,6 +2519,34 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 				throw new HttpError(502, `the model did not answer: ${errorMessage(error)}`);
 			}
 			return json(res, 200, checkCorrection(text, raw, mode));
+		}
+		// Content check: one statement of a note against the note's paper(s);
+		// contentcheck.ts decides what of the model's verdict is shown.
+		if (route === "POST /api/notes/check") {
+			const body = (await readBody(req)) as Record<string, unknown>;
+			const text = typeof body.text === "string" ? body.text.trim() : "";
+			if (!text) throw new HttpError(400, "no text");
+			if (text.length > CHECK_MAX_CHARS) throw new HttpError(413, `a statement has at most ${CHECK_MAX_CHARS} characters`);
+			if (options.demo || !provider.hasModel()) throw new HttpError(409, "the content check needs a model (Settings)");
+			const key = typeof body.base === "string" ? body.base : "";
+			const bases = key.startsWith("@") ? collectionOf(key).papers.map((member) => member.base) : [notePaper(key).paper.base];
+			const signal = AbortSignal.timeout(CHECK_TIMEOUT_MS);
+			const wiring = provider.wiring();
+			const embed = (texts: string[], s?: AbortSignal): Promise<number[][]> => wiring.backend.embed(texts, s);
+			try {
+				const result = await runCheck(text, bases, {
+					pool: async (s) => chatPool(await deps.ensureLibrary(root, () => {}, s)),
+					indexes: async (papers, s) => {
+						await deps.ensureIndexed(papers, indexDir, llmConfig().embedModel, embed, { onProgress: () => {}, signal: s ?? signal });
+						return papers.map((paper) => realCorpusDeps(embed).loadIndex(join(indexDir, `${paper.base}.json`))).filter((index): index is PaperIndex => Boolean(index));
+					},
+					embed,
+					generate: (system, user, s) => provider.generate({ system, user, maxTokens: 260, temperature: 0, noThinking: true, signal: s }),
+				}, signal);
+				return json(res, 200, result);
+			} catch (error) {
+				throw new HttpError(502, `the check did not finish: ${errorMessage(error)}`);
+			}
 		}
 		// A note as one file (images inside): ?format=md|html; &inline=1
 		// shows the page instead of a download (the print view).
@@ -3012,6 +3121,11 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 				patch.notebookModel = id || undefined;
 			}
 			if (typeof body.notebookSandbox === "boolean") patch.notebookSandbox = body.notebookSandbox ? undefined : false;
+			if (typeof body.notebookThinking === "string") {
+				if (!(THINKING_SETTINGS as readonly string[]).includes(body.notebookThinking)) throw new HttpError(400, `notebookThinking must be one of ${THINKING_SETTINGS.join(", ")}`);
+				patch.notebookThinking = body.notebookThinking === "low" ? undefined : body.notebookThinking as ThinkingSetting;
+			}
+			if (typeof body.notebookCellsLast === "boolean") patch.notebookCellsLast = body.notebookCellsLast ? undefined : false;
 			if (typeof body.generateThinking === "string") {
 				if (!(THINKING_SETTINGS as readonly string[]).includes(body.generateThinking)) throw new HttpError(400, `generateThinking must be one of ${THINKING_SETTINGS.join(", ")}`);
 				patch.generateThinking = body.generateThinking as ThinkingSetting;

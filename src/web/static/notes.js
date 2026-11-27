@@ -1238,10 +1238,16 @@ export function createNotes(app) {
 	// one, so bold, links and other marks stay. Quotes, links, code and
 	// captions are never changed (they cite the paper).
 	// Two buttons beside the selection: spelling only, or wording too.
+	const AI_TITLE = {
+		spelling: "AI corrector: spelling, grammar and punctuation of the selected text",
+		wording: "AI wording: alternative phrasing of the selected text (numbers, names and citations stay)",
+		chat: "Ask the chat: the selected text goes into the chat's question box as a quote",
+		content: "AI content check: is the selected text backed by the paper? Line by line, with the passage; your text stays as it is",
+	};
 	const aiBar = document.createElement("div");
 	aiBar.className = "notes-ai";
 	aiBar.hidden = true;
-	aiBar.innerHTML = `<button type="button" data-ai="spelling" title="AI corrector: spelling, grammar and punctuation of the selected text" aria-label="Correct spelling">${svg('<path d="M4 18l4-11 4 11M5.5 14h5"/><path d="M14 14l2.5 2.5L21 11"/>', 1.7)}</button><button type="button" data-ai="wording" title="AI wording: alternative phrasing of the selected text (numbers, names and citations stay)" aria-label="Alternative wording">${svg('<path d="M4 20l9.5-9.5M15.5 4.5l.6 1.9 1.9.6-1.9.6-.6 1.9-.6-1.9-1.9-.6 1.9-.6zM19.5 10.5l.4 1.1 1.1.4-1.1.4-.4 1.1-.4-1.1-1.1-.4 1.1-.4zM9 3.5l.4 1.1 1.1.4-1.1.4L9 6.5l-.4-1.1-1.1-.4 1.1-.4z"/>', 1.6)}</button>`;
+	aiBar.innerHTML = `<div class="grp"><span>Writing</span><div><button type="button" data-ai="spelling" title="AI corrector: spelling, grammar and punctuation of the selected text" aria-label="Correct spelling">${svg('<path d="M4 18l4-11 4 11M5.5 14h5"/><path d="M14 14l2.5 2.5L21 11"/>', 1.7)}</button><button type="button" data-ai="wording" title="AI wording: alternative phrasing of the selected text (numbers, names and citations stay)" aria-label="Alternative wording">${svg('<path d="M4 20l9.5-9.5M15.5 4.5l.6 1.9 1.9.6-1.9.6-.6 1.9-.6-1.9-1.9-.6 1.9-.6zM19.5 10.5l.4 1.1 1.1.4-1.1.4-.4 1.1-.4-1.1-1.1-.4 1.1-.4zM9 3.5l.4 1.1 1.1.4-1.1.4L9 6.5l-.4-1.1-1.1-.4 1.1-.4z"/>', 1.6)}</button></div></div><div class="grp"><span>Content</span><div><button type="button" data-ai="content" title="${AI_TITLE.content}" aria-label="Check against the paper">${svg('<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5M8 10.6l1.8 1.8 3-3.4"/>', 1.7)}</button><button type="button" data-ai="chat" title="${AI_TITLE.chat}" aria-label="Ask the chat about it">${svg('<path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-7L8 20v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"/>', 1.7)}</button></div></div>`;
 	document.body.appendChild(aiBar);
 	aiBar.addEventListener("mousedown", (event) => event.preventDefault());
 	section.querySelector(".notes-scroll").addEventListener("scroll", () => placeAiButton());
@@ -1257,13 +1263,13 @@ export function createNotes(app) {
 		if (aiBar.classList.contains("demo") !== demo) {
 			aiBar.classList.toggle("demo", demo);
 			for (const button of aiBar.querySelectorAll("[data-ai]")) {
-				button.title = demo ? "AI corrector: in the installed version, with your own AI model" : button.dataset.ai === "spelling" ? "AI corrector: spelling, grammar and punctuation of the selected text" : "AI wording: alternative phrasing of the selected text (numbers, names and citations stay)";
+				button.title = demo ? "AI corrector: in the installed version, with your own AI model" : AI_TITLE[button.dataset.ai];
 			}
 		}
 		const rect = selection.getRangeAt(0).getBoundingClientRect();
 		const area = section.querySelector(".notes-scroll").getBoundingClientRect();
-		const top = Math.max(area.top + 4, Math.min(rect.top - 38, area.bottom - 44));
-		const left = Math.max(area.left + 4, Math.min(rect.right - 30, area.right - 80));
+		const top = Math.max(area.top + 4, Math.min(rect.top - 54, area.bottom - 60));
+		const left = Math.max(area.left + 4, Math.min(rect.right - 30, area.right - 160));
 		aiBar.style.top = `${top}px`;
 		aiBar.style.left = `${left}px`;
 	}
@@ -1386,6 +1392,8 @@ export function createNotes(app) {
 		if (!selection.rangeCount || selection.isCollapsed) return;
 		const { text, segments } = selectionSegments(selection.getRangeAt(0));
 		if (!text.trim()) return;
+		if (mode === "chat") { aiBar.hidden = true; app.askAbout(note.base, text.replace(/\s+/g, " ").trim()); return; }
+		if (mode === "content") { runContentCheck(checkLines(text, segments)); return; }
 		const before = paper.innerHTML;
 		// The selection comes back when the window closes without changes,
 		// with the buttons beside it.
@@ -1432,6 +1440,121 @@ export function createNotes(app) {
 		applyEdits(edits, segments);
 		changed();
 		commit();
+	}
+
+	/* ---------------- content check ---------------- */
+	// The selected lines are checked one by one against the note's paper
+	// (contentcheck.ts on the server). The results stand in a bar under
+	// the note, so the PDF beside it stays usable: verdict, the passage
+	// with its page (a click shows it in the PDF) and the numbers the
+	// passage does not hold. The note itself is never changed.
+	const CHECK_MAX_LINES = 60;
+	const CHECK_MAX_CHARS = 700;
+	/** The selection as lines: one per block and per line break; lines
+	 * of three words or more that hold letters and do not end in a colon. */
+	function checkLines(text, segments) {
+		const chars = [...text];
+		for (const segment of segments) if (segment.br) chars[segment.start] = "\n";
+		const lines = [];
+		for (const raw of chars.join("").split("\n")) {
+			const line = raw.replace(/\s+/g, " ").trim().slice(0, CHECK_MAX_CHARS);
+			// Too short to state anything, or a heading of the note ("Steps:").
+			if (line.split(" ").length < 3 || !/\p{L}{3}/u.test(line) || line.endsWith(":")) continue;
+			lines.push(line);
+			if (lines.length >= CHECK_MAX_LINES) break;
+		}
+		return lines;
+	}
+	const VERDICT = {
+		supported: { word: "Supported", dot: "", tip: "The passage says the same" },
+		contradicted: { word: "Contradicted", dot: "bad", tip: "The passage says something different" },
+		not_found: { word: "Not found in the paper", dot: "idle", tip: "No passage of the paper speaks about this" },
+		failed: { word: "Not checked", dot: "off", tip: "" },
+	};
+	let checkBar = null;
+	let checkRun = 0;
+	function closeCheck() {
+		checkRun += 1;
+		if (checkBar) checkBar.hidden = true;
+		placeAiButton();
+	}
+	function passageHtml(row) {
+		const result = row.result;
+		const several = new Set(result.passages.map((passage) => passage.base)).size > 1;
+		const link = (index, label) => {
+			const passage = result.passages[index];
+			const from = several ? `${esc(app.citeLabel(passage.base))}, ` : "";
+			return `<button type="button" class="check-page" data-passage="${index}" title="Show this passage in the PDF">${label}${from}p. ${passage.page}</button>`;
+		};
+		let html = "";
+		if (result.cited !== null) html += `<div class="check-quote">${link(result.cited, "")}<q>${esc(result.quote)}</q></div>`;
+		else if (result.passages.length) html += `<div class="check-quote">${link(0, "Closest passage: ")}</div>`;
+		for (const number of result.numbers) {
+			html += `<div class="check-number" title="Numbers are compared by the program, not by the AI model">${esc(number.value)}: not in ${result.cited !== null ? "this passage" : "the passages found"}${number.inPaper ? ", but elsewhere in the paper" : ", nowhere in the paper"}</div>`;
+		}
+		return html;
+	}
+	function renderCheck(rows, running) {
+		const done = rows.filter((row) => row.result || row.failure).length;
+		const count = (verdict) => rows.filter((row) => row.result && row.result.verdict === verdict).length;
+		const summary = running
+			? `<span class="dot busy"></span>${done} of ${rows.length} checked`
+			: [[count("supported"), "supported"], [count("contradicted"), "contradicted"], [count("not_found"), "not found"], [rows.filter((row) => row.failure).length, "not checked"]].filter(([n]) => n).map(([n, word]) => `${n} ${word}`).join(" · ");
+		const list = rows.map((row, index) => {
+			const state = row.failure ? VERDICT.failed : row.result ? VERDICT[row.result.verdict] : null;
+			const dot = state ? `<span class="dot ${state.dot}"></span>` : `<span class="dot ${index === done && running ? "busy" : "off"}"></span>`;
+			const tip = row.failure || (row.result && row.result.withdrawn) || (state && state.tip) || "";
+			const word = state ? `<span class="check-verdict ${row.failure ? "failed" : row.result.verdict}" title="${esc(tip)}">${state.word}</span>` : "";
+			return `<li data-row="${index}"><div class="check-line">${dot}<span class="check-text">${esc(row.line)}</span>${word}</div>${row.result ? passageHtml(row) : ""}</li>`;
+		}).join("");
+		checkBar.innerHTML = `<div class="check-head"><b>AI content check</b><span class="check-sum">${summary}</span>${running ? '<button type="button" data-check="stop">Stop</button>' : ""}<button type="button" class="check-x" data-check="close" title="Close" aria-label="Close">${svg('<path d="M6 6l12 12M18 6L6 18"/>')}</button></div><ol class="check-list">${list}</ol>`;
+		// The bar grows with its rows: the buttons beside the selection move up.
+		placeAiButton();
+	}
+	async function runContentCheck(lines) {
+		if (!lines.length) { app.toast("Select at least one line of three words or more"); return; }
+		if (!checkBar) {
+			checkBar = document.createElement("div");
+			checkBar.className = "notes-check";
+			section.appendChild(checkBar);
+			checkBar.addEventListener("click", (event) => {
+				const act = event.target.closest("[data-check]");
+				if (act) {
+					if (act.dataset.check === "close") closeCheck();
+					else { checkRun += 1; renderCheck(checkBar.rows, false); }
+					return;
+				}
+				const page = event.target.closest("[data-passage]");
+				if (!page) return;
+				const row = checkBar.rows[Number(page.closest("li").dataset.row)];
+				const passage = row.result.passages[Number(page.dataset.passage)];
+				app.showPassage(passage.base, passage.page, passage.phrase);
+			});
+		}
+		const run = ++checkRun;
+		const rows = lines.map((line) => ({ line, result: null, failure: "" }));
+		const base = note.base;
+		checkBar.rows = rows;
+		checkBar.hidden = false;
+		renderCheck(rows, true);
+		for (const row of rows) {
+			let failure = "";
+			const result = await app.post(`${app.BASE}/api/notes/check`, { base, text: row.line }).catch((error) => { failure = error.message || "no answer"; return null; });
+			if (run !== checkRun) return;
+			row.result = result;
+			row.failure = failure;
+			// Without a model no line can be checked: one reason, then stop.
+			if (failure && rows.indexOf(row) === 0) {
+				for (const rest of rows) rest.failure = failure;
+				break;
+			}
+			const scroll = checkBar.querySelector(".check-list").scrollTop;
+			renderCheck(rows, true);
+			checkBar.querySelector(".check-list").scrollTop = scroll;
+		}
+		const scroll = checkBar.querySelector(".check-list").scrollTop;
+		renderCheck(rows, false);
+		checkBar.querySelector(".check-list").scrollTop = scroll;
 	}
 
 	/* ---------------- page -> blocks ---------------- */
@@ -1655,6 +1778,7 @@ export function createNotes(app) {
 		$("notes-title").textContent = label || base;
 		$("notes-title").title = label || base;
 		if (note.base === base) { paper.focus(); return; }
+		closeCheck();
 		const seq = ++note.loadSeq;
 		note.base = base;
 		note.dirty = false;

@@ -782,6 +782,7 @@ try {
 			assert.match(nbSource, /#     "numpy",\n# \]/);
 			assert.ok(!nbSource.includes("evil"));
 			assert.match(readFileSync(join(nbFile.folder, "AGENTS.md"), "utf8"), /## Rules/);
+			assert.ok(!existsSync(join(nbFile.folder, "methods.md")), "no ticked section, no methods.md");
 			assert.deepEqual((await (await fetch(`${ix}/api/notebook?base=a`, { headers: h4 })).json()).notebooks.map((entry: { name: string }) => entry.name), [nbFile.file]);
 			assert.deepEqual((await (await fetch(`${ix}/api/library`, { headers: h4 })).json()).notebooks, ["a"]);
 			assert.equal((await fetch(`${ix}/api/notebook/open`, { method: "POST", headers: { ...h4, "content-type": "application/json" }, body: JSON.stringify({ base: "a", file: "../x.py" }) })).status, 404);
@@ -887,6 +888,12 @@ try {
 	assert.equal(free?.kind, "memory");
 	assert.equal(free?.question, "why TOA?");
 	assert.ok(free?.prose);
+	// The notes' content check: no text, too long a statement, a PDF the
+	// library does not hold.
+	const check = (body: unknown) => fetch(`${base}/api/notes/check`, { method: "POST", headers: { authorization: "Bearer t0ken", "content-type": "application/json" }, body: JSON.stringify(body) });
+	assert.equal((await check({ base: "x", text: " " })).status, 400);
+	assert.equal((await check({ base: "x", text: "word ".repeat(200) })).status, 413);
+	assert.equal((await check({ base: "no-such-paper", text: "the RMSE is 7.2 m" })).status, 404);
 	reader.cancel().catch(() => {});
 } finally {
 	await server.close();

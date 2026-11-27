@@ -24,6 +24,9 @@ import { ensurePaperDir, findPaperDir, NOTEBOOKS_PART, PAPER_FACTS_FILE, paperDi
 /** The folder's link to its paper (base, DOI, title), for renamed PDFs. */
 export const PAPER_FILE = ".paper.json";
 export const AGENTS_FILE = "AGENTS.md";
+/** The ticked method sections as a file in the notebook folder: the same
+ * text marimo's chat gets, for terminal agents and for the user to read. */
+export const METHODS_FILE = "methods.md";
 /** Which method sections marimo's chat gets (per paper folder). */
 export const LLM_CONTEXT_FILE = ".llm-context.json";
 /** The marimo release the notebooks are written for and started with. */
@@ -446,8 +449,10 @@ export function setupNames(packages: PackageChoice[]): string[] {
 /** The building blocks of AGENTS.md the setup window offers. */
 export const AGENTS_PARTS = ["paper", "pdf", "sections", "note", "rules"] as const;
 export type AgentsPart = (typeof AGENTS_PARTS)[number];
-/** Ticked by default once AGENTS.md is switched on: material, no rules. */
-export const AGENTS_DEFAULT_PARTS: AgentsPart[] = ["paper", "pdf", "sections", "note"];
+/** Ticked by default: AGENTS.md is on for a new notebook, with every part. */
+export const AGENTS_DEFAULT_PARTS: AgentsPart[] = [...AGENTS_PARTS];
+/** The progress file terminal agents keep in the notebook folder. */
+export const PROGRESS_FILE = "PROGRESS.md";
 
 export interface AgentsInput {
 	paper: NotebookPaper;
@@ -458,8 +463,61 @@ export interface AgentsInput {
 	parts: AgentsPart[];
 }
 
-/** AGENTS.md for a terminal agent working in the folder: the material,
- * and the rules block only when ticked. */
+/**
+ * The working part of AGENTS.md, after the user's small-model playbook:
+ * numbered steps, a progress file as the agent's memory across context
+ * compaction, the method text read from one file, marimo's own checker,
+ * rules that save context. Written for any model; a large one loses
+ * nothing by it.
+ */
+function workingRules(notebook: string, hasMethods: boolean, collection: boolean): string[] {
+	const source = hasMethods ? `\`${METHODS_FILE}\`` : collection ? "the papers' PDFs" : "the paper's PDF";
+	return [
+		"## How to work",
+		"",
+		`1. Read \`${PROGRESS_FILE}\` first. If it names a next step, continue there (also after a context compaction) and do not re-read what it lists as read.`,
+		`2. Read ${source} once.${hasMethods ? " Open the PDF only for a detail it does not hold, a few pages at a time." : ""}`,
+		`3. Read \`${notebook}\` once.`,
+		`4. Write the plan into \`${PROGRESS_FILE}\`: one step per step of the method, each with the values it needs and the page they come from.`,
+		`5. Do one step at a time: one function per step, then run \`uvx marimo@${MARIMO_VERSION} check ${notebook}\` and fix what it reports. Then mark the step done in \`${PROGRESS_FILE}\` and write the next one.`,
+		"6. When the plan is done: stop and report what runs, what was checked with numbers, and what was not checked. Do not polish.",
+		"",
+		"## Rules",
+		"",
+		`- Do not invent data, values or page citations; when ${collection ? "a paper" : "the paper"} leaves a value open, say so and mark your assumption in a Markdown cell.${collection ? " Name the paper you take a value from." : ""}`,
+		"- marimo: a name may be defined in one cell only; the setup cell already imports the packages. Work with the running notebook through the marimo-pair skill when it is available; otherwise edit the .py file.",
+		"- Read files longer than 150 lines in parts; never read a file twice.",
+		"- Never repeat a failed command unchanged: read the error, change something. The same failure twice: write it into the progress file and ask the user.",
+		"- Report numbers, not adjectives.",
+		"",
+	];
+}
+
+/** The progress file a new notebook folder starts with (the agent fills it). */
+export function progressTemplate(notebook: string): string {
+	return [
+		"# PROGRESS",
+		"",
+		`Notebook: ${notebook}`,
+		"",
+		"## Read",
+		"(files read so far, one per line)",
+		"",
+		"## Plan",
+		"(one line per step of the method: values and their pages)",
+		"",
+		"## Done",
+		"(step, one line, the check that passed)",
+		"",
+		"## Learned",
+		"(one line each: values, names, errors not to repeat)",
+		"",
+		"## Next step",
+		"How to work, step 2",
+		"",
+	].join("\n");
+}
+
 /** What lies around a notebook folder (told to terminal agents). */
 const AROUND_PAPER = [
 	"## This folder",
@@ -498,21 +556,12 @@ export function agentsMarkdown(input: AgentsInput): string {
 	}
 	if (parts.includes("pdf")) out.push("## PDF", "", `The paper's PDF: \`${paper.pdf}\` (read it for details; cite pages as the PDF numbers them).`, "");
 	if (parts.includes("sections") && input.sections.length) {
-		out.push("## Method sections", "", "Taken from the PDF text; page numbers refer to the PDF.", "");
-		for (const section of input.sections) out.push(`### ${section.title} (p. ${section.page})`, "", section.text, "");
+		out.push("## Method sections", "", `\`${METHODS_FILE}\` in this folder holds the paper's method sections as the PDF has them (page numbers refer to the PDF):`, "");
+		for (const section of input.sections) out.push(`- ${section.title} (p. ${section.page})`);
+		out.push("");
 	}
 	if (parts.includes("note") && input.note?.trim()) out.push("## The user's note on the paper", "", input.note.trim(), "");
-	if (parts.includes("rules")) {
-		out.push(
-			"## Rules",
-			"",
-			"- Do not invent data, results or page citations; say when the paper does not give a value.",
-			"- Mark assumptions in the notebook (a Markdown cell) when you fill a gap the paper leaves.",
-			"- marimo: a variable may be defined in one cell only; the setup cell already imports the packages.",
-			"- Work with the running notebook through the marimo-pair skill when it is available; otherwise edit the .py file.",
-			"",
-		);
-	}
+	if (parts.includes("rules")) out.push(...workingRules(input.notebook, parts.includes("sections") && input.sections.length > 0, false));
 	return out.join("\n").trimEnd() + "\n";
 }
 
@@ -541,22 +590,13 @@ export function collectionAgentsMarkdown(input: CollectionAgentsInput): string {
 		if (parts.includes("pdf")) out.push(`- PDF: \`${paper.pdf}\` (cite pages as the PDF numbers them)`);
 		out.push("");
 		if (parts.includes("sections") && sections.length) {
-			out.push("Method sections, taken from the PDF text; page numbers refer to the PDF.", "");
-			for (const section of sections) out.push(`### ${section.title} (p. ${section.page})`, "", section.text, "");
+			out.push(`Method sections in \`${METHODS_FILE}\` (page numbers refer to the PDF):`, "");
+			for (const section of sections) out.push(`- ${section.title} (p. ${section.page})`);
+			out.push("");
 		}
 	});
 	if (parts.includes("note") && input.note?.trim()) out.push("## The user's note on the collection", "", input.note.trim(), "");
-	if (parts.includes("rules")) {
-		out.push(
-			"## Rules",
-			"",
-			"- Do not invent data, results or page citations; say when a paper does not give a value, and name the paper you take a value from.",
-			"- Mark assumptions in the notebook (a Markdown cell) when you fill a gap the papers leave.",
-			"- marimo: a variable may be defined in one cell only; the setup cell already imports the packages.",
-			"- Work with the running notebook through the marimo-pair skill when it is available; otherwise edit the .py file.",
-			"",
-		);
-	}
+	if (parts.includes("rules")) out.push(...workingRules(input.notebook, parts.includes("sections") && input.papers.some((item) => item.sections.length > 0), true));
 	return out.join("\n").trimEnd() + "\n";
 }
 

@@ -92,6 +92,13 @@ export interface StoredConfig {
 	notebookModel?: string;
 	/** Run marimo in a bubblewrap sandbox (Linux); default on. */
 	notebookSandbox?: boolean;
+	/** Thinking of the notebook's LLM; unset = "low" (measured best for
+	 * small local coder models). */
+	notebookThinking?: ThinkingSetting;
+	/** The relay moves the notebook's cells from marimo's system message to
+	 * the end of the request (the model server can reuse the rest from its
+	 * cache); default on. */
+	notebookCellsLast?: boolean;
 }
 
 /** The two model roles that write text: the LLM (block proposals, help,
@@ -128,6 +135,17 @@ export function thinkingFor(
 /** The notebook's own model ("" = the paper chat's LLM). */
 export function notebookModel(stored: StoredConfig = loadStoredConfig()): string {
 	return (stored.notebookModel ?? "").trim();
+}
+
+/** The notebook LLM's thinking: config notebookThinking, else "low". */
+export function notebookThinking(stored: StoredConfig = loadStoredConfig()): ThinkingSetting {
+	const value = (stored.notebookThinking ?? "low").trim().toLowerCase();
+	return (THINKING_SETTINGS as readonly string[]).includes(value) ? value as ThinkingSetting : "low";
+}
+
+/** Whether the relay puts the notebook's cells last (default on). */
+export function notebookCellsLast(stored: StoredConfig = loadStoredConfig()): boolean {
+	return stored.notebookCellsLast !== false;
 }
 
 /** Whether notebooks run sandboxed (Linux only; default on). */
@@ -191,6 +209,8 @@ export function storedConfigView(): {
 	browserModel: string;
 	notebookModel: string;
 	notebookSandbox: boolean;
+	notebookThinking: ThinkingSetting;
+	notebookCellsLast: boolean;
 	llm: Partial<LlmConfig> & { chatModel?: string };
 	keys: { s2ApiKey: boolean; openAlexApiKey: boolean; exaApiKey: boolean; githubToken: boolean; llmApiKey: boolean };
 	searxngUrl: string;
@@ -205,6 +225,8 @@ export function storedConfigView(): {
 		browserModel: browserModel(stored),
 		notebookModel: notebookModel(stored),
 		notebookSandbox: notebookSandbox(stored),
+		notebookThinking: notebookThinking(stored),
+		notebookCellsLast: notebookCellsLast(stored),
 		llm,
 		keys: { s2ApiKey: Boolean(stored.s2ApiKey), openAlexApiKey: Boolean(stored.openAlexApiKey), exaApiKey: Boolean(stored.exaApiKey), githubToken: Boolean(stored.githubToken), llmApiKey: Boolean(apiKey) },
 		searxngUrl: (stored.searxngUrl ?? "").trim(),

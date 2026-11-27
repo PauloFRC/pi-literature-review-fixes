@@ -49,6 +49,25 @@ button.primary:hover { background: #000000; }
 .rail .brand .mark[hidden] { display: none; }
 .rail .brand button { font: inherit; font-weight: 600; background: transparent; border: 0; padding: 0.1rem 0.2rem; color: var(--ink); cursor: pointer; border-radius: 3px; }
 .rail .brand button:hover { background: #fff; }
+/* The sidebar's handle: a narrow tab at the left screen edge at mid
+   height (the mirror of the PDF handle on the right) folds the sidebar
+   away and brings it back; wide screens only, phones have the drawer. */
+.rail-handle { right: auto; left: 0; width: 1.25rem; border: 1px solid var(--line); border-left: 0; border-radius: 0 8px 8px 0; box-shadow: 2px 2px 8px rgba(0,0,0,0.08); color: var(--muted); z-index: 6; }
+.rail-handle:hover { color: var(--ink); }
+.rail-handle span { display: inline-flex; }
+.rail-handle svg { width: 0.95rem; height: 0.95rem; }
+.rail-handle .when-off, .shell.rail-off .rail-handle .when-open { display: none; }
+.shell.rail-off .rail-handle .when-off { display: inline-flex; }
+@media (min-width: 48.01rem) {
+  .shell.rail-off { grid-template-columns: 0 minmax(24rem, 1fr) minmax(0, 1.15fr); }
+  .shell.rail-off.no-report { grid-template-columns: 0 minmax(24rem, 1fr) 0; }
+  .shell.rail-off .rail { visibility: hidden; overflow: hidden; padding: 0; border: 0; min-width: 0; }
+  .shell.rail-off .rail-resize { display: none; }
+}
+@media (min-width: 48.01rem) and (max-width: 70rem) {
+  .shell.rail-off, .shell.rail-off.no-report { grid-template-columns: 0 1fr 0; }
+}
+@media (max-width: 48rem) { .rail-handle { display: none; } }
 .stage { display: flex; align-items: center; gap: 0.6rem; padding: 0.4rem 0.4rem; border-radius: 4px; color: #333333; border: 1px solid transparent; cursor: pointer; list-style: none; }
 .stage::-webkit-details-marker { display: none; }
 .rail details.block { margin-top: 0.35rem; }
@@ -167,6 +186,12 @@ button.primary:hover { background: #000000; }
 .hero.boot .hero-mark { animation: boot-pulse 1.4s ease-in-out 0.4s infinite; }
 @keyframes boot-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
 @media (prefers-reduced-motion: reduce) { .hero.boot .hero-mark { animation: none; } }
+/* Between two views (app.js showLoading): the old one is out of sight
+   until the new one is there; the new one comes in softly. */
+.chat.switching .thread > *, .chat.switching .composer-wrap { visibility: hidden; }
+@keyframes soft-in { from { opacity: 0; } }
+.notes:not([hidden]), .chat.arriving .thread { animation: soft-in 0.18s ease-out; }
+@media (prefers-reduced-motion: reduce) { .notes:not([hidden]), .chat.arriving .thread { animation: none; } }
 .hero .tile:disabled:hover svg { color: #6b6b6b; }
 /* Info popover in the rail: where the data goes, the sources. */
 .rail .links { position: relative; }
@@ -273,6 +298,14 @@ button.primary:hover { background: #000000; }
 .composer { display: flex; gap: 0.5rem; width: 100%; max-width: 44rem; padding: 0.45rem 0.45rem 0.45rem 1rem; border: 1px solid #c9c9c2; border-radius: 14px; background: #fff; box-shadow: 0 2px 10px rgba(0,0,0,0.06); }
 .composer input { flex: 1; font: inherit; font-size: 0.95rem; padding: 0.45rem 0.2rem; border: 0; outline: none; background: transparent; min-width: 0; }
 .composer input:disabled { color: var(--muted); }
+/* A quote for the next question: a card above the box, four lines high. */
+.composer { flex-wrap: wrap; }
+.composer .quote { flex: 0 0 100%; display: flex; align-items: flex-start; gap: 0.4rem; margin: 0.15rem 0 0.1rem -0.45rem; padding: 0.45rem 0.4rem 0.45rem 0.7rem; border: 1px solid var(--line); border-radius: 10px; background: #f6f6f2; }
+.composer .quote[hidden] { display: none; }
+.composer .quote blockquote { flex: 1; margin: 0; padding: 0; border: 0; max-height: 5.6em; overflow-y: auto; font-size: 0.82rem; line-height: 1.4; color: #55554f; white-space: pre-wrap; overflow-wrap: anywhere; }
+.composer .quote button { display: inline-flex; align-items: center; justify-content: center; width: 1.5rem; height: 1.5rem; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); }
+.composer .quote button:hover { background: #e9e9e3; color: var(--ink); }
+.composer .quote svg { width: 0.85rem; height: 0.85rem; }
 .composer button { border-radius: 10px; }
 /* The "+" menu of the request box: options before the search, pills
    under the box for what is set (opens upward at the bottom of the page,
@@ -934,12 +967,40 @@ dialog.modal table.installrows a { display: block; font-size: 0.78rem; margin-to
 .notes-ai button { display: inline-flex; align-items: center; justify-content: center; width: 1.9rem; height: 1.9rem; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--ink); }
 .notes-ai button:hover { background: #f1f1ec; }
 .notes-ai svg { width: 1.15rem; height: 1.15rem; }
+/* Two groups, each under its small name, a fine line between them. */
+.notes-ai .grp { display: flex; flex-direction: column; align-items: center; padding: 0 2px; }
+.notes-ai .grp + .grp { border-left: 1px solid var(--line); }
+.notes-ai .grp > span { padding: 2px 4px 0; font-size: 0.62rem; letter-spacing: 0.05em; text-transform: uppercase; color: #9a9a93; line-height: 1.2; }
+.notes-ai .grp > div { display: inline-flex; gap: 1px; }
 .proofstate { display: flex; align-items: center; gap: 0.5rem; margin: 0.4rem 0 0.2rem; font-size: 0.92rem; }
 .proofnote { margin: 0.5rem 0 0; font-size: 0.84rem; }
 dialog.notes-proof { width: min(40rem, 94vw); }
 .proofdiff { max-height: 55vh; overflow: auto; padding: 0.7rem 0.9rem; border: 1px solid var(--line); border-radius: 6px; background: #fff; font-size: 0.95rem; line-height: 1.6; white-space: pre-wrap; }
 .proofdiff del { color: var(--red); background: #f8e6e3; text-decoration: line-through; }
 .proofdiff ins { color: var(--green); background: #e3f3e6; text-decoration: none; font-weight: 600; }
+/* Content check: the results in a bar under the note (the PDF beside
+   it stays usable). */
+.notes-check { flex: none; display: flex; flex-direction: column; max-height: 45%; border-top: 1px solid #c9c9c2; background: #fff; box-shadow: 0 -6px 16px rgba(0, 0, 0, 0.07); font-size: 0.86rem; }
+.notes-check[hidden] { display: none; }
+.check-head { display: flex; align-items: center; gap: 0.7rem; padding: 0.4rem 0.8rem; border-bottom: 1px solid var(--line); }
+.check-head .check-sum { flex: 1 1 auto; display: inline-flex; align-items: center; color: var(--muted); }
+.check-head button { border: 1px solid var(--line); background: #fff; border-radius: 7px; padding: 0.15rem 0.6rem; font: inherit; font-size: 0.8rem; cursor: pointer; }
+.check-head .check-x { display: inline-flex; padding: 0.2rem; border: 0; color: var(--muted); }
+.check-head .check-x svg { width: 1rem; height: 1rem; }
+.check-list { list-style: none; margin: 0; padding: 0.2rem 0; overflow: auto; }
+.check-list li { padding: 0.35rem 0.8rem; border-bottom: 1px solid #efefea; }
+.check-line { display: flex; align-items: baseline; gap: 0.4rem; }
+.check-line .dot { position: relative; top: -1px; margin-right: 0.1rem; }
+.check-text { flex: 1 1 auto; min-width: 0; }
+.check-verdict { flex: none; font-weight: 600; white-space: nowrap; cursor: help; }
+.check-verdict.supported { color: var(--green); }
+.check-verdict.contradicted { color: var(--red); }
+.check-verdict.not_found, .check-verdict.failed { color: var(--muted); font-weight: 400; }
+.check-quote, .check-number { margin: 0.2rem 0 0 1.15rem; color: #55554f; }
+.check-quote q { font-style: italic; }
+.check-page { border: 0; padding: 0 0.35rem; margin-right: 0.4rem; border-radius: 5px; background: #ecece6; color: var(--ink); font: inherit; font-size: 0.8rem; cursor: pointer; white-space: nowrap; }
+.check-page:hover { background: var(--ink); color: #fff; }
+.check-number { color: #8a6412; cursor: help; }
 .notes-ai.demo button { color: #b4b4ae; }
 .notes-ai.demo button:hover { background: transparent; color: #8a8a84; }
 
@@ -973,16 +1034,34 @@ dialog.nbsetup .nbsections label { display: flex; align-items: baseline; gap: 0.
 dialog.nbsetup .nbsections label:hover { background: #f4f4f0; }
 dialog.nbsetup .nbsections label .t { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 dialog.nbsetup .nbsections label small { flex: none; color: var(--muted); font-size: 0.74rem; }
+dialog.nbsetup .nbsections label small.warn { color: var(--amber); }
 dialog.nbsetup .nbsections label.lvl2 { padding-left: 1.3rem; }
 dialog.nbsetup .nbsections label.lvl3 { padding-left: 2.6rem; }
 dialog.nbsetup .nbsections label.lvl4 { padding-left: 3.9rem; }
 dialog.nbsetup .nbpkgs, dialog.nbsetup .nbparts { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; margin-top: 0.35rem; font-size: 0.84rem; }
 dialog.nbsetup .nbpkgs label, dialog.nbsetup .nbparts label { display: inline-flex; align-items: center; gap: 0.3rem; cursor: pointer; }
 dialog.nbsetup .nbswitch { display: inline-flex; align-items: center; gap: 0.4rem; font-weight: 600; font-size: 0.88rem; cursor: pointer; }
-dialog.nbsetup .nbpreview { flex-basis: 100%; }
+dialog.nbsetup .nbpreview { flex-basis: 100%; min-width: 0; }
 dialog.nbsetup .nbpreview summary { cursor: pointer; font-size: 0.8rem; color: var(--muted); }
-dialog.nbsetup .nbpreview pre { max-height: 14rem; overflow: auto; font-size: 0.74rem; white-space: pre-wrap; background: #f6f6f2; border: 1px solid var(--line); border-radius: 6px; padding: 0.5rem; }
+dialog.nbsetup .nbpreview pre { max-height: 14rem; overflow: auto; font-size: 0.74rem; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; box-sizing: border-box; background: #f6f6f2; border: 1px solid var(--line); border-radius: 6px; padding: 0.5rem; }
 dialog.nbsetup .nbsafe-row { display: flex; gap: 0.6rem; font-size: 0.84rem; }
+dialog.nbsetup .nbsub { margin: -0.2rem 0 0.4rem; font-size: 0.84rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+dialog.nbsetup details.nbmore { margin: 0.8rem 0 0.4rem; border-top: 1px solid var(--line); padding-top: 0.5rem; }
+dialog.nbsetup details.nbmore > summary { cursor: pointer; font-size: 0.86rem; font-weight: 600; }
+dialog.nbsetup .nbopt { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.6rem; margin: 0.6rem 0 0 0.2rem; }
+dialog.nbsetup .nbopt select { width: auto; margin-left: 0.5rem; font-size: 0.84rem; padding: 0.1rem 0.3rem; }
+dialog.nbsetup .nbsec { margin: 0.6rem 0 0; padding: 0.4rem 0.6rem 0.6rem; border-radius: 8px; background: #f6f6f2; }
+dialog.nbsetup .nbsec .nbopt:first-of-type { margin-top: 0.3rem; }
+dialog.nbsetup .nbsechd { display: flex; align-items: center; gap: 0.4rem; font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+dialog.nbsetup .nbsechd svg { width: 15px; height: 15px; flex: none; }
+dialog.nbsetup .nbsec-chat { background: #eef6f3; }
+dialog.nbsetup .nbsec-chat .nbsechd { color: #1c7361; }
+dialog.nbsetup .nbsec-term { background: #f6f3fb; }
+dialog.nbsetup .nbsec-term .nbsechd { color: #6b4fa0; }
+dialog.nbsetup .rec { font-size: 0.7rem; color: var(--green); border: 1px solid var(--green); border-radius: 4px; padding: 0 0.3rem; line-height: 1.4; }
+dialog.nbsetup details.nbchoose { flex-basis: calc(100% - 1.3rem); min-width: 0; margin-left: 1.3rem; }
+dialog.nbsetup details.nbchoose[hidden] { display: none; }
+dialog.nbsetup details.nbchoose > summary { cursor: pointer; font-size: 0.8rem; color: var(--muted); }
 dialog.modal pre.cmdline { font-size: 0.8rem; background: #f6f6f2; border: 1px solid var(--line); border-radius: 6px; padding: 0.5rem 0.6rem; white-space: pre-wrap; word-break: break-all; }
 #settings .switchrow { display: inline-flex; align-items: center; gap: 0.4rem; }
 dialog.nbsetup label { margin: 0; color: inherit; }
@@ -992,6 +1071,10 @@ dialog.nbsetup input[type="checkbox"] { width: auto; flex: none; margin: 0; padd
 /* Notebook head: the dot of the model behind marimo's "LLM" entries. */
 .nbllm { display: inline-flex; align-items: center; gap: 0; border: 0; background: none; padding: 0.2rem 0.35rem; margin-left: 0.2rem; font: inherit; font-size: 0.78rem; color: var(--muted); cursor: pointer; border-radius: 6px; flex: none; }
 .nbllm:hover { background: #f0f0ec; color: var(--ink); }
+.nbllm .nbctx { margin-left: 0.4rem; font-variant-numeric: tabular-nums; }
+.nbllm .nbctx.near { color: var(--amber); }
+.nbllm .nbctx.cut { color: var(--red); }
+.nbllm .nbctx[hidden] { display: none; }
 
 /* The selection's counter next to "Library" and its menu. */
 .rail #rail-library > summary .selcount { margin-left: auto; display: inline-flex; align-items: center; gap: 0.1rem; padding: 0.02rem 0.35rem 0.02rem 0.5rem; border: 0; border-radius: 10px; background: var(--accent); color: #fff; font-size: 0.72rem; font-weight: 600; line-height: 1.4; cursor: pointer; }
@@ -1046,6 +1129,7 @@ dialog.modal h3 { overflow-wrap: anywhere; }
    and the comb (app.js syncSelBar) between the rail and the bar. */
 .rail-list a.item.paper.selmode.acts-on > .acts { border-radius: 7px; }
 .rail-list a.item.paper.selmode .newchat.has::after { display: none; }
+.rail-list a.item.paper.selmode .newchat.info { display: none; }
 .rail-list a.item.paper .selbadge { display: inline-flex; align-items: center; margin: 0 0.25rem 0 0.1rem; padding: 0.05rem 0.45rem; border-radius: 99px; background: var(--accent); color: #fff; font-size: 0.74rem; font-weight: 600; white-space: nowrap; }
 .selcomb { position: fixed; top: 0; z-index: 29; color: #a3a39c; pointer-events: none; overflow: visible; }
 .selcomb[hidden] { display: none; }

@@ -181,6 +181,7 @@ API:
 | POST | `/api/notes/delete` | `{key}` (folder name from the list or `@<id>`): delete one note (a collection keeps its notebook) |
 | POST | `/api/notes/clear` | delete every listed note |
 | POST | `/api/notes/proofread` | AI corrector: `{text, mode: spelling\|wording}` -> `{ok, corrected, diff, changes}` or `{ok: false, reason}` (409 without a model) |
+| POST | `/api/notes/check` | AI content check: `{base, text}` (one statement, `base` = PDF basename or `@<collection id>`) -> `{statement, verdict: supported\|contradicted\|not_found, cited, quote, passages: [{base, title, page, text, phrase}], numbers: [{value, inPaper}], withdrawn?}` (409 without a model, 413 over 700 characters) |
 | GET | `/api/notes/export` | a note as one file (`format=md\|html`, images inside; `inline=1` for the print view) |
 | GET | `/api/paper` | paper info window (library record + OpenAlex) |
 | GET | `/api/library` | library papers, folders, indexing state |
@@ -296,14 +297,15 @@ Adapter and engine of a stage share their basename.
 | `src/pdfjs-find.ts` | port of the PDF viewer's find normalization (guarantees highlights) |
 | `src/notemd.ts` | paper notes as blocks, Markdown and HTML (no imports; browser copy `static/notemd.mjs`) |
 | `src/web/proofread.ts` | the notepad's AI corrector: prompts per mode, language detection, reply cleanup, token diff, gates per mode |
+| `src/web/contentcheck.ts` | the notepad's content check: prompt, verdict gate (passage + verbatim quote required), number comparison by code, passages for a statement's numbers, `runCheck` over injected library, index, embedding and model |
 | `src/store.ts` | the store's layout in one place: `papers/`, `collections/`, `searches/`, `inbox/`, `system/` (`storePlaces`), the places of the layout before it (`legacyPlaces`), the parts of a paper or collection folder (`workFolder`: `notes/`, `notebooks/`, `chats/`, `reports/`); folder names from the paper's record (year, first author, title words) and for collections (day, first authors, `plus<n>`), letters, digits, `_` and `-` only; one folder per paper identity (`paperIdentity`); `paper.json` (`paperFacts`) and `paper.txt` (`paperText`, the index chunks joined page by page).; paper folders on disk (`findPaperDir`, `ensurePaperDir`, `prunePaperFolder`). Used by notes, notebooks and collections; `writePaperText`; `setWorkHome` / `workHome` for a moved `papers/` + `collections/` |
 | `src/layout.ts` | the store's folders of the layout before `store.ts` renamed to their new places once per process (`ensureLayout`, called when the real store root is resolved in `output.ts`); `copyTree`, `treeSize`, `moveWorkFolders` (copy, compare, then remove) |
 | `src/workfolder.ts` | the folder the work on papers is kept in, for browser and terminal: `collectionForPapers` (the collection of exactly these papers, made when missing), `workFolderForPapers`, `reportDirs`, `reportPathIn`, `paperReportPath` |
 | `src/migrate.ts` | one-time move from the layout before `papers/` at the web server's start: notes, notebook folders and id-named collections are copied to their new folders, marked, then set aside under `<store>/system/old-layout/`; two notes of one paper are joined; `system/migration.log` |
 | `src/notes.ts` | paper notes on disk: `<store>/papers/<paper>/notes/notes.md` + `img/` (the paper folder from `store.ts`, shared by every copy of the paper), image type check; the same functions on any folder (`NoteHome`) for a collection's note |
 | `src/collections.ts` | shared folders over several papers ("collections" in code): `<store>/collections/<name>/collection.json` (id, name, members by base with DOI and title), id from a given stem or the name, the folder named apart from the id (`collectionDir` finds it by the id inside), members found again by DOI, create / update / delete |
-| `src/notebook.ts` | paper notebooks on disk: `<store>/papers/<paper>/notebooks/`, notebook names, starter notebook (PEP 723 header, setup cell, marked head cell), head-cell rewrite, AGENTS.md, marimo's per-process configuration; a collection's head, method text and AGENTS.md |
-| `src/outline.ts` | a paper's sections from its PDF: bookmarks, else numbered heading lines, else pages; text, page, words, proposed ticks |
+| `src/notebook.ts` | paper notebooks on disk: `<store>/papers/<paper>/notebooks/`, notebook names, starter notebook (PEP 723 header, setup cell, marked head cell), head-cell rewrite, AGENTS.md (playbook form) and PROGRESS.md template, methods.md name, marimo's per-process configuration; a collection's head, method text and AGENTS.md |
+| `src/outline.ts` | a paper's sections from its PDF: bookmarks, else numbered heading lines, else pages; text, page, words, proposed ticks (title words, then refineTicks: gaps between ticked siblings, no checking/place sections, nothing after the results heading) |
 | `src/corpus.ts` | corpus PDFs (`libraryFiles`), library matching, embedding-index cache |
 | `src/library.ts` | recursive capped walk of PDF folders, `inbox/`, `meta/` twins by path hash |
 | `src/folderpick.ts` | system folder and file windows (zenity/kdialog, osascript, PowerShell), no shell |
@@ -338,7 +340,9 @@ Adapter and engine of a stage share their basename.
 | `src/web/open.ts` | open the browser or a folder without a shell |
 | `src/web/static-gen.ts` | writes `static/pdfjs-find.mjs` from `src/pdfjs-find.ts` and `static/notemd.mjs` from `src/notemd.ts` |
 | `src/web/marimo.ts` | marimo processes per notebook (uvx, free port, token, readiness, idle stop, at most 3), bubblewrap arguments, uv / bwrap checks, system terminal |
-| `src/web/nbrelay.ts` | the notebook relay: marimo's OpenAI requests to the Coding Notebook LLM (system messages merged, thinking switch by model name, text bridge for non-OpenAI Pi models) |
+| `src/web/nbrelay.ts` | the notebook relay: marimo's OpenAI requests to the Coding Notebook LLM (system messages merged, cells moved last, thinking level and budget, loop stop, prepare/onReply hooks for trimming, text bridge for non-OpenAI Pi models) |
+| `src/web/nbcontext.ts` | context of the notebook chat: the model's window (Pi data or the local server), token estimate corrected by the server's count, staged trimming with a stage kept per chat |
+| `src/web/marimo-probe.ts` | upgrade probe for a marimo version (`node src/web/marimo-probe.ts [version]`; needs uv and the network) |
 | `src/web/static/` | `index.html`, `app.js`, `style.css`; `pdfview.html` + `pdfview.js` (PDF viewer with passage highlight); `prisma.html` (diagram viewer); `pdfjs-find.mjs` (generated) |
 | `src/provider.ts` | model provider interface and the endpoint provider for standalone use |
 

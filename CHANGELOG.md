@@ -8,6 +8,33 @@ All notable changes to this package are listed here. The format follows
 
 ### Added
 
+- Notebook: the relay stops an answer that loops. When the model
+  repeats one line 40 times, the answer ends with a note in marimo's
+  chat instead of running on until the length limit.
+- Notebook: own thinking setting (Settings, Coding Notebook LLM; Low by
+  default). Local servers get a thinking budget, online models that
+  think their reasoning effort; "LLM (thinking off)" in marimo's model
+  list still switches it off for a message.
+- Notebook: the context line in the notebook head ("31k / 64k") after
+  the first chat message. A chat that outgrows the model's context is
+  shortened in stages (old code blocks, then old answers, then the
+  oldest turns); the first question and the last three turns always
+  stay. Nothing is shortened when the context size is unknown.
+- Notebook: the relay puts the notebook's cells at the end of each chat
+  message, so a local model server reuses the rest from its cache
+  (seconds instead of minutes after a changed cell). Settings switch
+  "Notebook cells last".
+- Notebook: `methods.md` in the notebook folder holds the ticked method
+  sections; AGENTS.md (now on by default) names it and gives terminal
+  agents numbered steps and a `PROGRESS.md` to keep.
+- Developers: `node src/web/marimo-probe.ts [version]` checks a marimo
+  version against what the notebook relies on.
+- Notes: AI content check. A third button beside selected text checks
+  it against the paper, line by line: supported, contradicted or not
+  found, each with the passage and its page (a click shows it in the
+  PDF). A verdict needs a quote that stands in the paper word for word;
+  numbers are compared by code and listed when the passage does not
+  hold them. The note is never changed.
 - Paper chat: a question can be put to four sources, chosen with a
   button under the input box: the chat's own papers (as before), the
   rest of your library (cited by paper and page), the model's memory
@@ -110,6 +137,11 @@ All notable changes to this package are listed here. The format follows
 
 ### Changed
 
+- Notebook setup window: only the packages are visible; method
+  sections, thinking, sandbox and AGENTS.md sit under "More options"
+  with "recommended" marks. The proposed method sections leave out
+  abstract, validation, uncertainty, in situ data and study area, stop
+  at the results heading, and fill gaps between ticked siblings.
 - Notes editor: Enter puts the next paragraph directly on the next line
   (no empty line between paragraphs); the HTML export matches.
 - Notes editor: Ctrl+B and Ctrl+I always reach the editor (Firefox

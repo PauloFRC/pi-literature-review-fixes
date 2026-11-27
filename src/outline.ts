@@ -7,7 +7,8 @@
  *  1. the PDF's own bookmarks (most publishers ship them),
  *  2. numbered heading lines in the page text ("2.3. Shoreline detection"),
  *  3. one entry per page.
- * Code only proposes ticks (simple title words); the user decides.
+ * Code only proposes ticks (title words and the place in the outline, see
+ * refineTicks); the user decides.
  */
 
 import { readFileSync } from "node:fs";
@@ -182,6 +183,51 @@ export function inheritTicks(sections: OutlineSection[]): OutlineSection[] {
 	});
 }
 
+/** Parts of a method chapter that the code never proposes: they describe
+ * the place or the checking of the method, not the method itself. */
+const NOT_PROPOSED = /\b(abstract|validation|uncertaint(?:y|ies)|in[ -]situ|study (?:areas?|sites?)|test sites?)\b/i;
+/** A heading that opens the results part: nothing after it is proposed. */
+const RESULTS_START = /^(?:(?:\d{1,2}(?:\.\d{1,2}){0,3}\.?|[IVX]{1,5}\.)\s+)?(?:results?|discussion|conclusions?)\b/i;
+
+/**
+ * Sharper proposal ticks, measured on six papers:
+ *  - sections about checking or the place (validation, uncertainty, in situ
+ *    data, study area, abstract) are not proposed, with their subsections;
+ *  - nothing from the results heading on ("3 Results and discussion");
+ *  - an unticked section between two ticked siblings is proposed with its
+ *    subsections (2.2 and 2.4 ticked -> 2.3 too).
+ */
+export function refineTicks(sections: OutlineSection[]): OutlineSection[] {
+	const out = sections.map((section) => ({ ...section }));
+	const subtreeEnd = (index: number): number => {
+		let end = index + 1;
+		while (end < out.length && out[end].level > out[index].level) end++;
+		return end;
+	};
+	const blocked = new Array<boolean>(out.length).fill(false);
+	let results = false;
+	for (let i = 0; i < out.length; i++) {
+		if (!results && RESULTS_START.test(out[i].title)) results = true;
+		if (results) blocked[i] = true;
+		if (NOT_PROPOSED.test(out[i].title)) for (let j = i; j < subtreeEnd(i); j++) blocked[j] = true;
+	}
+	// Gaps between ticked siblings (same level, same parent).
+	for (let i = 0; i < out.length; i++) {
+		if (!out[i].preselect || blocked[i]) continue;
+		let next = subtreeEnd(i);
+		const gap: number[] = [];
+		while (next < out.length && out[next].level === out[i].level) {
+			if (out[next].preselect && !blocked[next]) {
+				for (const index of gap) for (let j = index; j < subtreeEnd(index); j++) if (!blocked[j]) out[j].preselect = true;
+				break;
+			}
+			gap.push(next);
+			next = subtreeEnd(next);
+		}
+	}
+	return out.map((section, index) => (blocked[index] ? { ...section, preselect: false } : section));
+}
+
 interface OutlineNode { title: string; dest: unknown; items?: OutlineNode[] }
 
 /** The paper's outline from its PDF file. */
@@ -213,12 +259,12 @@ export async function paperOutline(file: string): Promise<PaperOutline> {
 		bookmarks.length = 0; // a broken outline: the page text decides
 	}
 	if (bookmarks.length >= MIN_SECTIONS) {
-		return { kind: "outline", sections: inheritTicks(sectionsFromMarks(rawPages, locateMarks(rawPages, bookmarks))) };
+		return { kind: "outline", sections: refineTicks(inheritTicks(sectionsFromMarks(rawPages, locateMarks(rawPages, bookmarks)))) };
 	}
 	const headings = headingMarks(rawPages);
 	if (headings.length >= MIN_SECTIONS) {
 		const sections = sectionsFromMarks(rawPages, headings);
-		if (credible(sections)) return { kind: "headings", sections: inheritTicks(sections) };
+		if (credible(sections)) return { kind: "headings", sections: refineTicks(inheritTicks(sections)) };
 	}
 	return { kind: "pages", sections: pageSections(rawPages) };
 }

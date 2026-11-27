@@ -239,6 +239,12 @@ export class MarimoManager {
 		return [...this.sessions.values()].filter((session) => session.folder === folder && (session.state === "ready" || session.state === "starting")).map((session) => session.file);
 	}
 
+	/** The relay key of a running notebook, null when it is not running. */
+	keyOf(folder: string, file: string): string | null {
+		const session = this.sessions.get(this.id(folder, file));
+		return session && session.state !== "stopped" ? session.key : null;
+	}
+
 	byKey(key: string): MarimoSession | undefined {
 		for (const session of this.sessions.values()) {
 			if (session.key === key && session.state !== "stopped") {

@@ -17,7 +17,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 
 import {
@@ -33,6 +33,7 @@ import {
 import { identifierSlug, loadSidecarIndex, paperFilename, parseIdentifier, type SidecarEntry } from "./selection.ts";
 import { ignoredFolders, pdfFolders } from "./config.ts";
 import { flatPdfs, inboxDir, pdfBase, readTwin, walkPdfs } from "./library.ts";
+import { storePlaces } from "./store.ts";
 import { viewerPageTexts } from "./pdfjs-find.ts";
 import { identityKey } from "./pipeline.ts";
 
@@ -145,14 +146,16 @@ export function filenameIndex(index: Map<string, SidecarEntry>): Map<string, { k
 	return names;
 }
 
-/** Pure matching core; basenames come without the .pdf extension. */
+/** Pure matching core; basenames come without the .pdf extension. A
+ * caller that matches several folders against one index passes the
+ * index's file names (filenameIndex), built once. */
 export function matchLibraryCore(
 	pdfBases: string[],
 	twins: Map<string, unknown>,
 	index: Map<string, SidecarEntry>,
 	papersDir: string,
+	byFilename: Map<string, { key: string; entry: SidecarEntry }> = filenameIndex(index),
 ): LibraryMatch {
-	const byFilename = filenameIndex(index);
 	const matched: LibraryPaper[] = [];
 	const unmatched: string[] = [];
 	for (const base of pdfBases) {
@@ -214,6 +217,29 @@ export function libraryFiles(root: string, options: LibrarySourceOptions = {}): 
 	return { files, dirs, truncated };
 }
 
+/** The records of the saved searches and their file names, kept while
+ * the searches folder is unchanged (same files, sizes and change times):
+ * reading it anew costs a noticeable pause on every library listing. */
+let searchIndexCache: { stamp: string; index: Map<string, SidecarEntry>; byFilename: Map<string, { key: string; entry: SidecarEntry }> } | null = null;
+function searchIndex(root: string, onWarn: (message: string) => void): { index: Map<string, SidecarEntry>; byFilename: Map<string, { key: string; entry: SidecarEntry }> } {
+	const dir = storePlaces(root).searches;
+	let stamp = dir;
+	try {
+		for (const name of readdirSync(dir).sort()) {
+			if (!name.toLowerCase().endsWith(".json")) continue;
+			const stat = statSync(join(dir, name));
+			stamp += `|${name}:${stat.size}:${stat.mtimeMs}`;
+		}
+	} catch {
+		stamp = "";
+	}
+	if (stamp && searchIndexCache && searchIndexCache.stamp === stamp) return searchIndexCache;
+	const index = loadSidecarIndex(root, onWarn);
+	const built = { stamp, index, byFilename: filenameIndex(index) };
+	if (stamp) searchIndexCache = built;
+	return built;
+}
+
 /**
  * Thin IO wrapper: collect the PDFs of every source (libraryFiles), read
  * their twins (next to the PDF or in the store), delegate to the pure core
@@ -224,7 +250,7 @@ export function libraryFiles(root: string, options: LibrarySourceOptions = {}): 
 export function matchLibrary(root: string, onWarn: (message: string) => void, options: LibrarySourceOptions = {}): LibraryMatch {
 	const { files, dirs, truncated } = libraryFiles(root, options);
 	for (const folder of truncated) onWarn(`${folder}: very large folder, read only partly (depth or file limit)`);
-	const index = loadSidecarIndex(root, onWarn);
+	const { index, byFilename } = searchIndex(root, onWarn);
 	const seen = new Set<string>();
 	const shadowed: string[] = [];
 	const byDir = new Map<string, string[]>();
@@ -248,7 +274,7 @@ export function matchLibrary(root: string, onWarn: (message: string) => void, op
 			const twin = readTwin(root, join(dir, `${base}.pdf`));
 			if (twin) twins.set(base, twin);
 		}
-		const result = matchLibraryCore(bases, twins, index, dir);
+		const result = matchLibraryCore(bases, twins, index, dir, byFilename);
 		matched.push(...result.matched);
 		unmatched.push(...result.unmatched);
 		if (result.unmatched.length) unmatchedByDir.push({ dir, files: result.unmatched });

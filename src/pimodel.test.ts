@@ -72,7 +72,7 @@ updateStoredConfig({ notebookModel: "anthropic/claude-x" });
 const bridged = await provider.notebookTarget!();
 assert.equal(bridged.kind, "text");
 assert.equal(bridged.local, false);
-if (bridged.kind === "text") assert.equal(await bridged.complete("s", [{ role: "user", text: "u" }], undefined, AbortSignal.timeout(1000)), "ok");
+if (bridged.kind === "text") assert.equal(await bridged.complete("s", [{ role: "user", text: "u" }], "off", AbortSignal.timeout(1000)), "ok");
 assert.equal(used.at(-1), "anthropic/claude-x");
 assert.equal(setModelCalls, 0);
 

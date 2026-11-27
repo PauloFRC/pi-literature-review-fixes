@@ -158,17 +158,17 @@ export async function notebookTarget(ctx: ExtensionContext, fallback: ExtensionC
 		const headers: Record<string, string> = { ...(model.headers ?? {}) };
 		for (const [key, value] of Object.entries(auth.headers ?? {})) if (typeof value === "string") headers[key] = value;
 		if (auth.apiKey) headers.authorization = `Bearer ${auth.apiKey}`;
-		return { kind: "openai", v1: (auth.baseUrl || model.baseUrl).replace(/\/+$/, ""), headers, model: model.id, label, local };
+		return { kind: "openai", v1: (auth.baseUrl || model.baseUrl).replace(/\/+$/, ""), headers, model: model.id, label, local, reasoning: Boolean(model.reasoning), ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}) };
 	}
 	return {
 		kind: "text",
 		label,
 		local,
-		complete: async (system, turns, think, signal) => {
+		complete: async (system, turns, thinking, signal) => {
 			const response = await ctx.modelRegistry.streamSimple(model, {
 				systemPrompt: system,
 				messages: [{ role: "user", content: transcript(turns), timestamp: Date.now() }],
-			}, { ...(think ? { reasoning: "medium" as const } : {}), maxTokens: 8192, signal }).result();
+			}, { ...(thinking !== "off" && model.reasoning ? { reasoning: thinking } : {}), maxTokens: 8192, signal }).result();
 			if (response.stopReason === "error" || response.stopReason === "aborted") throw new Error(response.errorMessage || `generation ${response.stopReason}`);
 			return response.content.filter((part): part is { type: "text"; text: string } => part.type === "text").map((part) => part.text).join("");
 		},

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	agentsMarkdown, chosenPackages, deleteNotebookFolder, ensureNotebookDir, notebookFolderBases, listNotebookEntries, notebookFolderByDir, findNotebookDir, HEAD_MARK, headMarkdown, isNotebookName, listNotebooks, marimoConfig,
-	methodsSystemText, nextNotebookName, withHeadCell, notebookBases, notebookFolderBase, notebookStem, readLlmContext, setupNames, starterNotebook, writeLlmContext,
+	methodsSystemText, nextNotebookName, progressTemplate, withHeadCell, notebookBases, notebookFolderBase, notebookStem, readLlmContext, setupNames, starterNotebook, writeLlmContext,
 } from "./notebook.ts";
 
 const store = mkdtempSync(join(tmpdir(), "plr-nb-"));
@@ -89,6 +89,15 @@ try {
 	assert.ok(!agents.includes("## Method sections"));
 	assert.ok(!agents.includes("## Rules"));
 	assert.match(agentsMarkdown({ paper, notebook: "x.py", sections, note: null, parts: ["rules"] }), /## Rules\n\n- Do not invent data/);
+	// The playbook form: methods.md named (not copied), numbered steps, the
+	// progress file first, marimo's checker at the pinned version.
+	const briefing = agentsMarkdown({ paper, notebook: "vos_2019.py", sections, note: null, parts: ["paper", "pdf", "sections", "rules"] });
+	assert.match(briefing, /`methods\.md` in this folder holds/);
+	assert.ok(!briefing.includes(sections[0].text), "the method text stays in methods.md");
+	assert.match(briefing, /1\. Read `PROGRESS\.md` first/);
+	assert.match(briefing, /uvx marimo@\d+\.\d+\.\d+ check vos_2019\.py/);
+	assert.match(agentsMarkdown({ paper, notebook: "x.py", sections: [], note: null, parts: ["rules"] }), /2\. Read the paper's PDF once\./);
+	assert.match(progressTemplate("vos_2019.py"), /^# PROGRESS\n\nNotebook: vos_2019\.py\n[\s\S]*## Next step\nHow to work, step 2\n$/);
 
 	// marimo's configuration: Manual mode, our relay, the picker, the rule.
 	const config = marimoConfig({ relay: "http://127.0.0.1:9/nb-llm/k/v1", key: "k", models: ["qwen", "qwen (thinking)"], setupNames: setupNames(chosenPackages(["numpy"])) });
