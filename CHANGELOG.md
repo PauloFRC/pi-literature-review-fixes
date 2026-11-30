@@ -6,6 +6,13 @@ All notable changes to this package are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-30
+
+Paper notebooks (marimo, set up from the paper's method sections), one
+folder per paper in a reordered store (moved by itself at the first
+start), BibTeX export, an AI content check for notes, and paper-chat
+answers from the library, the model's memory or the web.
+
 ### Added
 
 - Library: "BibTeX for LaTeX" in the selection menu writes
@@ -459,7 +466,8 @@ in the Pi coding agent.
   per-paper summaries, detail questions and an optional review synthesis.
 - Command line for all three stages without Pi.
 
-[Unreleased]: https://github.com/flindenberger/pi-literature-review/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/flindenberger/pi-literature-review/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/flindenberger/pi-literature-review/releases/tag/v0.5.0
 [0.4.2]: https://github.com/flindenberger/pi-literature-review/releases/tag/v0.4.2
 [0.4.1]: https://github.com/flindenberger/pi-literature-review/releases/tag/v0.4.1
 [0.4.0]: https://github.com/flindenberger/pi-literature-review/releases/tag/v0.4.0

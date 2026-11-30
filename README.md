@@ -24,8 +24,10 @@ A local, open, login-free literature tool as an extension for the [Pi coding age
 - **Search papers with code repositories** — code and data links on every result, plus papers found through GitHub, Hugging Face, awesome lists, archived software and, optionally, your own web search
 - **Snowball search** — follow the citations of the papers you tick, backward and forward
 - **Search for specific authors and their work** — narrow a topic to chosen authors, or list everything they published, optionally as first author
-- **Ask questions and write summaries or synthesis reports about your PDF library** — page-exact citations, highlighted where they come from
-- **Integrated notes editor** — one notepad per paper, with screenshots and citations from the PDF, an AI corrector and an AI wording assistant
+- **Ask questions and write summaries or synthesis reports about your PDF library** — page-exact citations, highlighted where they come from; or ask beyond the paper: the rest of your library, the model's memory or your own web search
+- **Integrated notes editor** — one notepad per paper, with screenshots and citations from the PDF, an AI corrector, an AI wording assistant and an AI content check against the paper
+- **[marimo](https://marimo.io) notebooks** — a Python notebook per paper beside its PDF, set up from the paper's method sections; your model writes the code step by step, sandboxed on Linux
+- **BibTeX for LaTeX** — references.bib for the selected papers, from the DOI registry, ready for Overleaf
 - **Drag and drop your PDFs** — straight into the browser and start asking
 - **Optimised for local AI models** — tested with 8–9B models on an 8 GB graphics card; search needs no model at all
 - **Citation graphs** — see what a paper builds on and who cites it
@@ -50,7 +52,7 @@ To use the standalone version in your browser, run:
 npx pi-literature-review web
 ```
 
-Needs Node.js 22.19 or newer. Searching needs no model. Chat and reports use the model selected in Pi, or Ollama, llama.cpp or any OpenAI-compatible server, plus a small embedding model the package fetches for you — see [Requirements](docs/requirements.md).
+Needs Node.js 22.19 or newer. Searching needs no model. Chat and reports use the model selected in Pi, or Ollama, llama.cpp or any OpenAI-compatible server, plus a small embedding model the package fetches for you — see [Requirements](docs/requirements.md). Paper notebooks also need [uv](https://docs.astral.sh/uv/), which fetches marimo on first use.
 
 ## Privacy
 
@@ -58,13 +60,13 @@ No account, no telemetry. Search terms and paper identifiers go to the public sc
 
 ## Documentation
 
-[Requirements](docs/requirements.md) · [Search & selection](docs/search.md) · [Summary & synthesis](docs/synthesis.md) · [Browser](docs/web.md) · [Configuration](docs/configuration.md) · [Command line](docs/cli.md) · [Development](docs/development.md)
+[Requirements](docs/requirements.md) · [Search & selection](docs/search.md) · [Summary & synthesis](docs/synthesis.md) · [Browser](docs/web.md) · [Notebooks](docs/notebook.md) · [Configuration](docs/configuration.md) · [Command line](docs/cli.md) · [Development](docs/development.md)
 
 ## How to cite
 
 If the package supports your work, please cite it:
 
-> Lindenberger, F. (2026). *pi-literature-review* (Version 0.2.0) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.22954995
+> Lindenberger, F. (2026). *pi-literature-review* (Version 0.5.0) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.22954995
 
 The DOI always resolves to the latest version. BibTeX and other formats: [`CITATION.cff`](CITATION.cff) or "Cite this repository" in the sidebar of this page.
 
@@ -74,7 +76,7 @@ Questions, bug reports and pull requests are welcome — open an [issue](https:/
 
 ## About
 
-Developed in the research project *Satellite Remote Sensing and Field Data Fusion for Hydraulic Engineering* ([BAW](https://www.baw.de), [UPC](https://www.upc.edu/ca), [TU Dresden](https://tu-dresden.de/?set_language=en)). The multi-source search was inspired by [paper-search-mcp](https://github.com/openags/paper-search-mcp) (MIT). The synthesis stage can use [OpenScholar-8B](https://github.com/akariasai/openscholar) (Asai et al., 2024, [arXiv:2411.14199](https://arxiv.org/abs/2411.14199)) as its writing model; the package was first built around it.
+Developed in the research project *Satellite Remote Sensing and Field Data Fusion for Hydraulic Engineering* ([BAW](https://www.baw.de), [UPC](https://www.upc.edu/ca), [TU Dresden](https://tu-dresden.de/?set_language=en)). The multi-source search was inspired by [paper-search-mcp](https://github.com/openags/paper-search-mcp) (MIT). The synthesis stage can use [OpenScholar-8B](https://github.com/akariasai/openscholar) (Asai et al., 2024, [arXiv:2411.14199](https://arxiv.org/abs/2411.14199)) as its writing model; the package was first built around it. The paper notebooks run [marimo](https://github.com/marimo-team/marimo) (Apache-2.0), fetched by uv on first use, not bundled.
 
 **Use of AI.** Developed using Claude Code as a development tool (code, tests, documentation). The maintainer made the design decisions and tested the changes.
 

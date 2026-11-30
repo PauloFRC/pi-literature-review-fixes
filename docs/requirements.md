@@ -9,6 +9,7 @@
 | Network | Internet access to the public scholarly APIs |
 | Search & select | No model needed. With an LLM, the request is grouped into keyword blocks and synonyms are proposed. |
 | Summarize & synthesize | An LLM and an embedding model, see below |
+| Paper notebooks | [uv](https://docs.astral.sh/uv/) on the PATH (fetches marimo on first use); on Linux `bwrap` (bubblewrap) for the sandbox. See [Notebooks](notebook.md). |
 | Accounts | None |
 
 ## LLM (chat model)
