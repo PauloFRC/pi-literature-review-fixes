@@ -308,6 +308,7 @@ Adapter and engine of a stage share their basename.
 | `src/outline.ts` | a paper's sections from its PDF: bookmarks, else numbered heading lines, else pages; text, page, words, proposed ticks (title words, then refineTicks: gaps between ticked siblings, no checking/place sections, nothing after the results heading) |
 | `src/corpus.ts` | corpus PDFs (`libraryFiles`), library matching, embedding-index cache |
 | `src/library.ts` | recursive capped walk of PDF folders, `inbox/`, `meta/` twins by path hash |
+| `src/folderfix.ts` | a renamed or moved PDF folder found again (`findMovedFolder`), twins and `paper.json` carried along (`moveFolderRecords`) |
 | `src/folderpick.ts` | system folder and file windows (zenity/kdialog, osascript, PowerShell), no shell |
 | `src/adopt.ts` | adoption of loose PDFs: identifier from the PDF text, verified by lookup |
 | `src/protocol.ts` | protocol files of validated rounds, sticky scope per session |

@@ -2349,7 +2349,7 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 	/** Every folder of the library, depth-first, with its depth. */
 	function folderNodes() {
 		const lib = chatLib();
-		const { tree, nameOf, order } = libraryTree(lib.papers, lib.dirs || [], lib.store || "");
+		const { tree, nameOf, order } = libraryTree(lib.papers, lib.dirs || [], lib.store || "", lib.copies || []);
 		const out = [];
 		const walk = (node, name, depth) => {
 			out.push({ node, name, depth });
@@ -2532,7 +2532,7 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		if (!nodes.length) return '<div class="sub"><div class="wait">No folders in the library.</div></div>';
 		return `<div class="sub tree">${nodes.map((entry) => {
 			const under = [...c.folders].some((path) => isInside(entry.node.path, path));
-			const n = papersUnder(entry.node).length;
+			const n = new Set(papersUnder(entry.node).map((paper) => paper.base)).size;
 			return `<label style="padding-left:${entry.depth * 1.1}rem" title="${esc(entry.node.path)}"><input type="checkbox" data-cfolder="${esc(entry.node.path)}" ${!c.whole && (c.folders.has(entry.node.path) || under) ? "checked" : ""} ${under ? "disabled" : ""}><span>${esc(entry.name)}</span><small>${n}</small></label>`;
 		}).join("")}</div>`;
 	}
@@ -3327,11 +3327,16 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 	 * menu. */
 	/** The path separator a folder path uses (Windows paths carry "\\"). */
 	const sep = (path) => (path.includes("\\") && !path.includes("/") ? "\\" : "/");
-	function libraryTree(papers, dirs, store) {
+	function libraryTree(papers, dirs, store, copies = []) {
 		const split = (path) => path.split(/[\\/]/).filter(Boolean);
 		const roots = [...dirs].sort((a, b) => b.length - a.length);
 		const tree = new Map(dirs.map((dir) => [dir, { path: dir, children: new Map(), papers: [] }]));
-		for (const paper of papers) {
+		// A PDF whose file name the library already holds sits in its own
+		// folder too: the same paper (same size), or a different PDF that
+		// is not read (marked, never a source).
+		const byBase = new Map(papers.map((paper) => [paper.base, paper]));
+		const placed = [...papers, ...copies.filter((copy) => byBase.has(copy.base)).map((copy) => ({ ...byBase.get(copy.base), dir: copy.dir, copyOf: byBase.get(copy.base).dir, differs: !copy.same }))];
+		for (const paper of placed) {
 			const root = roots.find((dir) => paper.dir === dir || paper.dir.startsWith(dir + sep(dir)));
 			if (!root) continue;
 			let node = tree.get(root);
@@ -3341,6 +3346,10 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 			}
 			node.papers.push(paper);
 		}
+		// Copies came last: every folder in the library's order again (year, then file name).
+		const byYear = (a, b) => (a.year || "").localeCompare(b.year || "") || a.base.localeCompare(b.base);
+		const sortNode = (node) => { node.papers.sort(byYear); for (const child of node.children.values()) sortNode(child); };
+		for (const node of tree.values()) sortNode(node);
 		// PDFs added in the browser live in the store's inbox: "Added Documents".
 		const isInbox = (dir) => Boolean(store) && dir === `${store}${sep(store)}inbox`;
 		const nameOf = (dir) => {
@@ -3355,11 +3364,11 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 	}
 	/** Every paper in a folder and its subfolders. */
 	function papersUnder(node) {
-		return [...node.papers, ...[...node.children.values()].flatMap(papersUnder)];
+		return [...node.papers.filter((paper) => !paper.differs), ...[...node.children.values()].flatMap(papersUnder)];
 	}
-	function libraryTreeHtml(papers, dirs, store, folders = []) {
-		const { tree, nameOf, isInbox, order } = libraryTree(papers, dirs, store);
-		const count = (node) => papersUnder(node).length;
+	function libraryTreeHtml(papers, dirs, store, folders = [], copies = []) {
+		const { tree, nameOf, isInbox, order } = libraryTree(papers, dirs, store, copies);
+		const count = (node) => new Set(papersUnder(node).map((paper) => paper.base)).size;
 		// Year and authors only where the metadata has them; else the file name.
 		// A small box before every folder and paper ticks it as a source of
 		// the paper chat; the title itself opens the PDF (and its chat).
@@ -3368,15 +3377,24 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		const noted = new Set((state.lib && state.lib.noted) || []);
 		const nbs = new Set((state.lib && state.lib.notebooks) || []);
 		const item = (paper) => {
+			if (paper.differs) return `<div class="item paper differs" title="${esc(paper.dir)}${sep(paper.dir)}${esc(paper.base)}.pdf -- not read: a different PDF with this file name is already in the library (${esc(paper.copyOf)}). Rename this file to read it."><span>${esc(paper.base)}</span></div>`;
 			const lead = [paper.year, authorsShort(paper.authors)].filter(Boolean).join(" ");
 			const fresh = !indexed(paper);
-			return `<a class="item paper ${fresh ? "noidx" : ""}" data-url="${esc(paper.pdfUrl)}" data-name="${esc(paper.base)}.pdf" data-base="${esc(paper.base)}" data-tip="${esc(paper.title || paper.base)}${fresh ? " (not indexed yet)" : ""}"><label class="tickhit"><input type="checkbox" class="tick" data-tick-paper="${esc(paper.base)}" aria-label="Use as a source"></label><span>${lead ? `${esc(lead)} · ` : ""}${esc(paper.title || paper.base)}</span><span class="acts"><button type="button" class="newchat rchat${(state.paperHist.get(paper.base) || {}).chats ? " has" : ""}" data-row-chat="${esc(paper.base)}" title="AI paper chat: ask the AI model about this paper (continues its newest chat)" aria-label="AI paper chat">${selSvg("chat")}</button><button type="button" class="newchat rreport${(state.paperHist.get(paper.base) || {}).report ? " has" : ""}" data-row-report="${esc(paper.base)}" title="${(state.paperHist.get(paper.base) || {}).report ? REPORT_ROW_TITLE.open : REPORT_ROW_TITLE.write}" aria-label="AI paper report">${selSvg("report")}</button><button type="button" class="newchat note${noted.has(paper.base) ? " has" : ""}" data-note="${esc(paper.base)}" title="${noted.has(paper.base) ? "Open notes editor: your notes on this paper" : "Open notes editor: write notes on this paper"}" aria-label="Open notes editor">${ICON_NOTE_DOC}</button><button type="button" class="newchat nb${nbs.has(paper.base) ? " has" : ""}" data-nb="${esc(paper.base)}" title="${nbs.has(paper.base) ? "Open notebook: this paper's notebook" : "Open notebook: a marimo notebook on this paper"}" aria-label="Open notebook">${ICON_NB}</button><button type="button" class="newchat info" data-info="${esc(paper.base)}" title="About this paper: citations, journal, abstract" aria-label="About this paper">${ICON_INFO}</button></span></a>`;
+			return `<a class="item paper ${fresh ? "noidx" : ""}" data-url="${esc(paper.pdfUrl)}" data-name="${esc(paper.base)}.pdf" data-base="${esc(paper.base)}" data-tip="${esc(paper.title || paper.base)}${fresh ? " (not indexed yet)" : ""}${paper.copyOf ? ` (same PDF also in ${esc(paper.copyOf)})` : ""}"${paper.copyOf ? ` data-copyof="${esc(paper.copyOf)}"` : ""}><label class="tickhit"><input type="checkbox" class="tick" data-tick-paper="${esc(paper.base)}" aria-label="Use as a source"></label><span>${lead ? `${esc(lead)} · ` : ""}${esc(paper.title || paper.base)}</span><span class="acts"><button type="button" class="newchat rchat${(state.paperHist.get(paper.base) || {}).chats ? " has" : ""}" data-row-chat="${esc(paper.base)}" title="AI paper chat: ask the AI model about this paper (continues its newest chat)" aria-label="AI paper chat">${selSvg("chat")}</button><button type="button" class="newchat rreport${(state.paperHist.get(paper.base) || {}).report ? " has" : ""}" data-row-report="${esc(paper.base)}" title="${(state.paperHist.get(paper.base) || {}).report ? REPORT_ROW_TITLE.open : REPORT_ROW_TITLE.write}" aria-label="AI paper report">${selSvg("report")}</button><button type="button" class="newchat note${noted.has(paper.base) ? " has" : ""}" data-note="${esc(paper.base)}" title="${noted.has(paper.base) ? "Open notes editor: your notes on this paper" : "Open notes editor: write notes on this paper"}" aria-label="Open notes editor">${ICON_NOTE_DOC}</button><button type="button" class="newchat nb${nbs.has(paper.base) ? " has" : ""}" data-nb="${esc(paper.base)}" title="${nbs.has(paper.base) ? "Open notebook: this paper's notebook" : "Open notebook: a marimo notebook on this paper"}" aria-label="Open notebook">${ICON_NB}</button><button type="button" class="newchat info" data-info="${esc(paper.base)}" title="About this paper: citations, journal, abstract" aria-label="About this paper">${ICON_INFO}</button></span></a>`;
 		};
 		const node = (entry, name, depth) => {
 			const children = [...entry.children.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([part, child]) => node(child, part, depth + 1)).join("");
 			return `<details class="lfolder" ${depth === 0 && dirs.length === 1 ? "open" : ""}><summary title="${esc(entry.path)}"><label class="tickhit"><input type="checkbox" class="tick" data-tick-folder="${esc(entry.path)}" aria-label="Use as a source"></label><span class="lname">${esc(name)}</span><span class="cnt">${count(entry)}</span><button type="button" class="reveal" data-reveal="${esc(entry.path)}" title="Show in the file manager" aria-label="Show in the file manager">${ICON_REVEAL}</button>${depth === 0 && !isInbox(entry.path) ? `<button type="button" class="reveal" data-unlink="${esc(entry.path)}" title="Remove from the library (the files stay where they are)" aria-label="Remove from the library">${ICON_TRASH}</button>` : ""}</summary>${children}${entry.papers.map(item).join("")}</details>`;
 		};
 		return order.map((dir) => node(tree.get(dir), nameOf(dir), 0)).join("");
+	}
+	/** The last part of a folder path (its name). */
+	const lastPart = (path) => path.split(/[\\/]/).filter(Boolean).pop() || path;
+	/** PDF folders that no longer exist and were not found again next to
+	 * their old place (renamed elsewhere, moved, a drive not mounted):
+	 * listed so the user can point at the new place or remove them. */
+	function missingFoldersHtml(paths) {
+		return paths.map((path) => `<div class="lmissing" title="${esc(path)} -- not found. Renamed or moved? Locate it, or remove it from the library."><span class="lname">${esc(lastPart(path))}</span><span class="cnt">not found</span><button type="button" class="reveal" data-relocate="${esc(path)}" title="Locate: choose the folder's new place" aria-label="Locate the folder">${ICON_FOLDER_SMALL}</button><button type="button" class="reveal" data-unlink="${esc(path)}" title="Remove from the library" aria-label="Remove from the library">${ICON_TRASH}</button></div>`).join("");
 	}
 	async function loadLibrary() {
 		const box = $("rail-library-list");
@@ -3386,7 +3404,8 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 			// Folders the reader opened stay open across the rebuild.
 			const opened = new Set([...box.querySelectorAll("details.lfolder[open] > summary")].map((summary) => summary.title));
 			const fresh = !box.querySelector("details.lfolder");
-			box.innerHTML = data.papers.length ? libraryTreeHtml(data.papers, data.dirs || [], data.store || "", data.folders || []) : "";
+			box.innerHTML = (data.papers.length ? libraryTreeHtml(data.papers, data.dirs || [], data.store || "", data.folders || [], data.copies || []) : "") + missingFoldersHtml(data.missingFolders || []);
+			for (const moved of data.renamedFolders || []) toast(`Folder found again: ${lastPart(moved.from)} → ${lastPart(moved.to)}`);
 			const kept = fresh ? railMemory().folders : null;
 			if (!fresh || kept) for (const details of box.querySelectorAll("details.lfolder")) details.open = (kept ? kept.includes(details.querySelector(":scope > summary").title) : opened.has(details.querySelector(":scope > summary").title));
 			if (state.flash && Date.now() < state.flash.until) {
@@ -3411,15 +3430,17 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		const box = $("rail-library-list");
 		let data;
 		try { data = await get(BASE + "/api/library"); } catch { return; }
-		const rows = new Map([...box.querySelectorAll("a.item.paper[data-base]")].map((row) => [row.dataset.base, row]));
+		const rows = new Map();
+		for (const row of box.querySelectorAll("a.item.paper[data-base]")) rows.set(row.dataset.base, [...(rows.get(row.dataset.base) || []), row]);
 		if (rows.size !== data.papers.length || data.papers.some((paper) => !rows.has(paper.base))) { loadLibrary(); return; }
 		state.lib = data;
 		const embed = data.embeddingModel;
 		for (const paper of data.papers) {
 			const fresh = !(paper.index && (!embed || paper.index.model === embed));
-			const row = rows.get(paper.base);
-			row.classList.toggle("noidx", fresh);
-			row.dataset.tip = `${paper.title || paper.base}${fresh ? " (not indexed yet)" : ""}`;
+			for (const row of rows.get(paper.base)) {
+				row.classList.toggle("noidx", fresh);
+				row.dataset.tip = `${paper.title || paper.base}${fresh ? " (not indexed yet)" : ""}${row.dataset.copyof ? ` (same PDF also in ${row.dataset.copyof})` : ""}`;
+			}
 		}
 		renderIndexing(data.indexing);
 	}
@@ -4547,6 +4568,20 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 			try { await post(BASE + "/api/folders/remove", { path: unlink.dataset.unlink }); loadLibrary(); } catch (error) { toast(error.message); }
 			return;
 		}
+		const relocate = event.target.closest("button[data-relocate]");
+		if (relocate) {
+			event.preventDefault();
+			event.stopPropagation();
+			const from = relocate.dataset.relocate;
+			try {
+				const picked = await post(BASE + "/api/folders/pick", { purpose: "pdf", start: from.replace(/[\\/][^\\/]*$/, "") });
+				if (!picked.path) return;
+				await post(BASE + "/api/folders/relink", { from, to: picked.path });
+				toast(`Folder found again: ${lastPart(from)} → ${lastPart(picked.path)}`);
+				loadLibrary();
+			} catch (error) { toast(error.message); }
+			return;
+		}
 		const reveal = event.target.closest("button.reveal[data-reveal]");
 		if (!reveal) return;
 		event.preventDefault();
@@ -5404,8 +5439,9 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 	async function loadFolders() {
 		try {
 			const data = await get(BASE + "/api/folders");
+			const missing = new Set(data.missingFolders || []);
 			$("set-folders").innerHTML = data.pdfFolders.length
-				? data.pdfFolders.map((folder) => `<div class="folder"><span title="${esc(folder)}">${esc(folder)}</span><button type="button" class="ibtn" data-reveal-folder="${esc(folder)}" title="Show in the file manager" aria-label="Show in the file manager">${ICON_REVEAL}</button><button type="button" class="ibtn" data-remove-folder="${esc(folder)}" title="Stop reading this folder (its files stay where they are)" aria-label="Remove">×</button></div>`).join("")
+				? data.pdfFolders.map((folder) => `<div class="folder${missing.has(folder) ? " missing" : ""}"><span title="${esc(folder)}${missing.has(folder) ? " -- not found" : ""}">${esc(folder)}</span><button type="button" class="ibtn" data-reveal-folder="${esc(folder)}" title="Show in the file manager" aria-label="Show in the file manager">${ICON_REVEAL}</button><button type="button" class="ibtn" data-remove-folder="${esc(folder)}" title="Stop reading this folder (its files stay where they are)" aria-label="Remove">×</button></div>`).join("")
 				: "";
 			$("btn-folder-pick").hidden = !data.canPick;
 			// Without a folder window the path is typed.

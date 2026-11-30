@@ -174,6 +174,13 @@ All notable changes to this package are listed here. The format follows
 
 ### Fixed
 
+- A PDF copied into a second folder of the library showed only in the
+  first one; copies now show in every folder that holds them, and a
+  different PDF with an already used file name is shown struck through.
+- A PDF folder renamed in the file manager vanished from the library
+  and its papers lost their records. The library now finds it again
+  next to its old place and carries the records along; a folder not
+  found stays listed with a button to point at its new place.
 - Browser: a new chat over several selected papers showed the title of
   the PDF that was open before (and its handle at the right edge); a
   new conversation now forgets the hidden PDF.

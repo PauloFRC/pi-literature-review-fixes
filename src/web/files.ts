@@ -10,7 +10,7 @@
 
 import { paperKeywords } from "./keywords.ts";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 import { chatPool } from "../synthesis.ts";
 import { libraryFiles, type LibraryMatch, matchLibrary } from "../corpus.ts";
@@ -240,10 +240,21 @@ export interface LibraryEntry {
 	keywords: string[];
 }
 
+/** A PDF the library leaves out because an earlier one has the same file
+ * name: shown in its own folder as a copy of that paper. `same` = same
+ * size as the paper's file (a copy); else a different PDF that needs
+ * another file name to be read. */
+export interface LibraryCopy {
+	base: string;
+	file: string;
+	dir: string;
+	same: boolean;
+}
+
 /** The PDF pool as the synthesis stage sees it (verified papers plus
  * filename-only entries), with the index state per paper. Offline: no
  * adoption here (that runs inside the index/report jobs). */
-export function listLibrary(root: string, cwd: string, match?: LibraryMatch): { papers: LibraryEntry[]; dirs: string[]; keys: Set<string> } {
+export function listLibrary(root: string, cwd: string, match?: LibraryMatch): { papers: LibraryEntry[]; dirs: string[]; keys: Set<string>; copies: LibraryCopy[] } {
 	const found = match ?? matchLibrary(root, () => {}, { cwd });
 	const indexDir = storePlaces(root).index;
 	const papers = chatPool(found).map((paper) => {
@@ -267,7 +278,16 @@ export function listLibrary(root: string, cwd: string, match?: LibraryMatch): { 
 	});
 	papers.sort((a, b) => (a.year ?? "").localeCompare(b.year ?? "") || a.base.localeCompare(b.base));
 	const dirs = found.dirs ?? [found.papersDir];
-	return { papers, dirs, keys: new Set(found.matched.map((paper) => paper.key)) };
+	const size = (file: string) => { try { return statSync(file).size; } catch { return -1; } };
+	const byBase = new Map(papers.map((paper) => [paper.base, paper]));
+	const copies: LibraryCopy[] = [];
+	for (const file of found.shadowed ?? []) {
+		const base = basename(file).replace(/\.pdf$/i, "");
+		const paper = byBase.get(base);
+		if (!paper) continue;
+		copies.push({ base, file, dir: dirname(file), same: size(file) === size(paper.file) });
+	}
+	return { papers, dirs, keys: new Set(found.matched.map((paper) => paper.key)), copies };
 }
 
 export interface ReportEntry {

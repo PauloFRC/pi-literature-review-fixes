@@ -225,6 +225,8 @@ Under **Summarize & synthesize**, order: tree, **+ Add folder**, find box.
 - Above a paper's chat, right of its title: a speech bubble with **+** starts a blank chat about the paper (the PDF stays); the clock lists the paper's chats (first question, date, number of questions, the open one marked) and opens the one clicked.
 - Find box: keeps papers whose title, authors, year, file name or keywords hold every typed word. Esc restores the tree.
 - **+ Add folder** opens the system folder window (zenity, kdialog, osascript or PowerShell).
+- A PDF with a file name the library already holds (papers are keyed by file name; the earlier folder wins) is shown in its own folder too: same size = the same paper (same chats, notes, index; tooltip names the other folder), different size = struck through, not read, tooltip asks to rename the file. Folder counts count each paper once.
+- A PDF folder renamed or moved in the file manager: on the next library load the folder that holds the same PDFs next to the old place is taken (`src/folderfix.ts`; the nearest missing folder on the path is matched among its siblings by the PDFs the store remembers, at least half of a sample, one clear winner). The config entry, the download folder, the metadata twins and `paper.json` follow; a short note names old and new name. Not found: the folder stays in the list struck through with **not found**, a folder button (choose the new place, `POST /api/folders/relink`) and the trash. Chats, reports and protocols keep the old paths.
 
 Paper info window (`GET /api/paper`): authors, year, journal, type, DOI / arXiv link, citations per year, access, keywords, index state, file, abstract. OpenAlex data by DOI, a single-work lookup without credit cost, cached six hours.
 

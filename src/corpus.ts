@@ -61,6 +61,10 @@ export interface LibraryMatch {
 	papersDir: string;
 	/** Every directory that contributed PDFs. Optional, see above. */
 	dirs?: string[];
+	/** PDFs left out because an earlier one has the same file name (the
+	 * library keys papers by file name); listed so the folder view can show
+	 * the copies. Optional, see above. */
+	shadowed?: string[];
 }
 
 /** The unmatched files with their folders; falls back to the single
@@ -280,7 +284,7 @@ export function matchLibrary(root: string, onWarn: (message: string) => void, op
 		if (result.unmatched.length) unmatchedByDir.push({ dir, files: result.unmatched });
 	}
 	const fallback = papersDirs(root, options.cwd ?? process.cwd())[0];
-	return { matched, unmatched, unmatchedByDir, papersDir: dirs[0] ?? fallback, dirs: dirs.length ? dirs : [fallback] };
+	return { matched, unmatched, unmatchedByDir, papersDir: dirs[0] ?? fallback, dirs: dirs.length ? dirs : [fallback], shadowed };
 }
 
 /* ------------------------------------------------------------------ *

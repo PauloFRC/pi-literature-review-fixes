@@ -20,7 +20,7 @@
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve, sep } from "node:path";
 
 import type { LlmConfig } from "./llm.ts";
 
@@ -438,6 +438,23 @@ export function removePdfFolder(folder: string): string[] {
 	const list = pdfFolders({}, loadStoredConfig());
 	if (list.includes(path)) updateStoredConfig({ pdfFolders: list.filter((entry) => entry !== path) });
 	else updateStoredConfig({ ignoredFolders: [...new Set([...ignoredFolders(), path])] });
+	return pdfFolders({}, loadStoredConfig());
+}
+
+/** A PDF folder found again under a new path (renamed or moved): the
+ * entry keeps its place in the list; the download folder and ignored
+ * folders inside it follow. */
+export function replacePdfFolder(from: string, to: string): string[] {
+	const old = resolve(from);
+	const now = resolve(to);
+	const moved = (path: string) => (path === old ? now : path.startsWith(old + sep) ? now + path.slice(old.length) : path);
+	const list = pdfFolders({}, loadStoredConfig());
+	const download = lastDownloadDir();
+	updateStoredConfig({
+		pdfFolders: [...new Set(list.map(moved))],
+		ignoredFolders: [...new Set(ignoredFolders().map(moved))],
+		...(download ? { lastDownloadDir: moved(resolve(download)) } : {}),
+	});
 	return pdfFolders({}, loadStoredConfig());
 }
 

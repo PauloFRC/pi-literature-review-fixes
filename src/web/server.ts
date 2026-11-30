@@ -37,6 +37,7 @@ import {
 	pdfFolders,
 	rememberDownloadDir,
 	removePdfFolder,
+	replacePdfFolder,
 	s2ApiKey,
 	storedConfigView,
 	THINKING_SETTINGS,
@@ -53,6 +54,7 @@ import { EXAMPLES_SYSTEM, type ExamplePaper, examplePaperName, examplesPrompt, p
 import { chatPool, ensureLibrary, runChatReport, runReport, runRound, type AnsweredQuestion, type ChatAnswer, type ChatDeps, type ChatReport, type ChatReportOptions, type ChatOptions, type ReportOptions, type SynthReport } from "../synthesis.ts";
 import { ensureIndexed, libraryFiles, type LibraryMatch, type LibraryPaper, matchLibrary, type PaperIndex, realCorpusDeps } from "../corpus.ts";
 import { inboxDir, pdfBase } from "../library.ts";
+import { findMovedFolder, knownPdfPaths, moveFolderRecords } from "../folderfix.ts";
 import { checkEmbedModel, type DoctorState, pullEmbedModel } from "../doctor.ts";
 import { renderDigest, renderReportDigest } from "../digest.ts";
 import { fetchAuthorMetrics, fetchJournalScores } from "../enrich.ts";
@@ -624,6 +626,38 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 	/** Start (or queue) a background pass; a no-op without the option. */
 	const kickIndex = (): void => {
 		if (options.backgroundIndex) indexer.kick();
+	};
+
+	/** PDF folders renamed or moved in the file manager: a configured
+	 * folder that no longer exists is looked for next to its old place
+	 * (folderfix.ts); found, the config and the store's records follow.
+	 * A folder not found stays listed as missing; the next look waits
+	 * 30 s. Not while the folders come from the environment, not in the
+	 * demo. */
+	const folderLookedAt = new Map<string, number>();
+	const relinkFolder = (from: string, to: string): void => {
+		replacePdfFolder(from, to);
+		moveFolderRecords(root, from, to);
+		libraryMemo = null;
+		kickIndex();
+	};
+	const healFolders = (): { missing: string[]; renamed: Array<{ from: string; to: string }> } => {
+		const renamed: Array<{ from: string; to: string }> = [];
+		if (options.demo || process.env.PI_LITERATURE_REVIEW_PDF_FOLDERS !== undefined) return { missing: [], renamed };
+		const isDir = (path: string) => { try { return statSync(path).isDirectory(); } catch { return false; } };
+		let known: string[] | null = null;
+		for (const folder of pdfFolders()) {
+			if (isDir(folder)) { folderLookedAt.delete(folder); continue; }
+			if (Date.now() - (folderLookedAt.get(folder) ?? 0) < 30_000) continue;
+			folderLookedAt.set(folder, Date.now());
+			known ??= knownPdfPaths(root);
+			const found = findMovedFolder(root, folder, pdfFolders(), known);
+			if (!found) continue;
+			relinkFolder(folder, found);
+			folderLookedAt.delete(folder);
+			renamed.push({ from: folder, to: found });
+		}
+		return { missing: pdfFolders().filter((folder) => !isDir(folder)), renamed };
 	};
 
 	/** Copy one PDF into the inbox ("Added Documents"). A PDF the library already
@@ -2594,10 +2628,14 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 			return json(res, 200, { examples });
 		}
 		if (route === "GET /api/library") {
+			const folderState = healFolders();
 			const library = listLibrary(root, cwd, deps.matchLibrary(root));
 			return json(res, 200, {
+				missingFolders: folderState.missing,
+				renamedFolders: folderState.renamed,
 				papers: library.papers.map((paper) => ({ ...paper, pdfUrl: pdfHref(paper.file) })),
 				dirs: library.dirs,
+				copies: library.copies,
 				folders: pdfFolders(),
 				store: root,
 				noted: withCopies(notedBases(root)),
@@ -3049,7 +3087,8 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 
 		/* ---- folders: the user's PDF folders and the folder window ---- */
 		if (route === "GET /api/folders") {
-			return json(res, 200, { pdfFolders: pdfFolders(), lastDownloadDir: lastDownloadDir(), store: root, workHome: workHome(root), workMoved: workHome(root) !== root, canPick: deps.canPickFolder() });
+			const folderState = healFolders();
+			return json(res, 200, { missingFolders: folderState.missing, renamedFolders: folderState.renamed, pdfFolders: pdfFolders(), lastDownloadDir: lastDownloadDir(), store: root, workHome: workHome(root), workMoved: workHome(root) !== root, canPick: deps.canPickFolder() });
 		}
 		if (route === "POST /api/folders/pick") {
 			// The window opens on this machine and waits for the user.
@@ -3061,6 +3100,19 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 			} catch (error) {
 				throw new HttpError(501, error instanceof Error ? error.message : String(error));
 			}
+		}
+		// A missing PDF folder pointed at its new place by the user.
+		if (route === "POST /api/folders/relink") {
+			const body = (await readBody(req)) as Record<string, unknown>;
+			const from = typeof body.from === "string" ? body.from.trim() : "";
+			const to = typeof body.to === "string" ? body.to.trim() : "";
+			if (!pdfFolders().includes(from)) throw new HttpError(400, "not one of your PDF folders");
+			if (!to || !isAbsolute(to)) throw new HttpError(400, "give the full path of a folder");
+			let isDir = false;
+			try { isDir = statSync(to).isDirectory(); } catch { /* missing */ }
+			if (!isDir) throw new HttpError(400, `${to} is not a folder`);
+			relinkFolder(from, resolve(to));
+			return json(res, 200, { pdfFolders: pdfFolders() });
 		}
 		if (route === "POST /api/folders/add" || route === "POST /api/folders/remove") {
 			const body = (await readBody(req)) as Record<string, unknown>;
