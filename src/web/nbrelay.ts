@@ -18,7 +18,8 @@
  *  - stops a streamed answer that loops (one line repeated over and over)
  *    and ends it with a note in the chat,
  *  - reads the server's counts at the end (prompt tokens, from cache) for
- *    the context display.
+ *    the context display,
+ *  - tells how every request ended (onEnd), for the relay's log.
  * Models that do not speak the OpenAI chat API (inside pi, e.g. Anthropic)
  * get a text-only bridge: marimo's tools are left out, the model answers
  * in text.
@@ -146,6 +147,25 @@ export interface RelayOptions {
 	/** Called once the answer is through: the server's prompt count (when
 	 * it sent one) and why the answer ended. */
 	onReply?: (reply: RelayReply) => void;
+	/** Called once per request, whatever happened: how it ended. */
+	onEnd?: (end: RelayEnd) => void;
+}
+
+/** How one relay request ended:
+ *  - done: the model finished (`finish` tells why: stop, length,
+ *    tool_calls ...),
+ *  - loop: the relay stopped a looping answer,
+ *  - cut: the model server's stream ended or broke without an end mark,
+ *  - closed: marimo (the browser side) closed the connection first,
+ *  - failed: the model server refused or did not answer,
+ *  - refused: the relay refused the request (chat too long). */
+export interface RelayEnd {
+	status: number;
+	outcome: "done" | "loop" | "cut" | "closed" | "failed" | "refused";
+	finish: string | null;
+	counts: RelayCounts;
+	ms: number;
+	error?: string;
 }
 
 export interface RelayReply {
@@ -289,6 +309,8 @@ class StreamWatch {
 	}
 }
 
+const emptyCounts = (): RelayCounts => ({ promptTokens: null, cachedTokens: null, promptMs: null, outputTokens: null, outputMs: null });
+
 const num = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null);
 
 /** The counts of a chunk or reply into `counts`: OpenAI usage and
@@ -317,11 +339,22 @@ export function readCounts(chunk: Record<string, unknown>, counts: RelayCounts):
  * repeated LOOP_LINE_REPEATS times stops the model and ends the answer with
  * a note. */
 export async function relayChat(body: Record<string, unknown>, target: NotebookTarget, res: ServerResponse, signal: AbortSignal, options: RelayOptions = {}, fetchImpl: typeof fetch = fetch): Promise<void> {
+	const started = Date.now();
+	const end = (status: number, outcome: RelayEnd["outcome"], rest: { finish?: string | null; counts?: RelayCounts; error?: string } = {}) => {
+		try {
+			options.onEnd?.({ status, outcome, finish: rest.finish ?? null, counts: rest.counts ?? emptyCounts(), ms: Date.now() - started, ...(rest.error ? { error: rest.error } : {}) });
+		} catch {
+			// the log never stops a chat
+		}
+	};
 	if (target.kind === "openai") {
 		const request = shapeRequest(body, target, options);
 		if (options.prepare && Array.isArray(request.messages)) {
 			const prepared = options.prepare(request.messages as Message[]);
-			if (prepared.error) return sendRelayError(res, 400, prepared.error);
+			if (prepared.error) {
+				end(400, "refused", { error: prepared.error });
+				return sendRelayError(res, 400, prepared.error);
+			}
 			request.messages = prepared.messages;
 		}
 		// The usage chunk tells how long the prompt really was.
@@ -336,16 +369,20 @@ export async function relayChat(body: Record<string, unknown>, target: NotebookT
 				signal: AbortSignal.any([signal, stop.signal]),
 			});
 		} catch (error) {
-			return sendRelayError(res, 502, `the notebook's model server did not answer (${target.v1}): ${error instanceof Error ? error.message : String(error)}`);
+			const message = error instanceof Error ? error.message : String(error);
+			end(502, signal.aborted ? "closed" : "failed", { error: message });
+			return sendRelayError(res, 502, `the notebook's model server did not answer (${target.v1}): ${message}`);
 		}
 		res.writeHead(upstream.status, { "content-type": upstream.headers.get("content-type") ?? "application/json", "cache-control": "no-store" });
 		if (!upstream.body) {
 			res.end();
+			end(upstream.status, upstream.ok ? "cut" : "failed", { error: "empty reply" });
 			return;
 		}
 		const reader = upstream.body.getReader();
 		const watch = (upstream.headers.get("content-type") ?? "").includes("text/event-stream") ? new StreamWatch() : null;
 		const whole: Uint8Array[] = [];
+		let broke: string | null = null;
 		try {
 			for (;;) {
 				const { done, value } = await reader.read();
@@ -364,14 +401,20 @@ export async function relayChat(body: Record<string, unknown>, target: NotebookT
 					break;
 				}
 			}
-		} catch {
+		} catch (error) {
 			// the browser or the model server went away; end what was sent
+			broke = error instanceof Error ? error.message : String(error);
 		}
 		res.end();
-		if (!options.onReply || !upstream.ok) return;
+		if (!upstream.ok) {
+			end(upstream.status, "failed", { error: Buffer.concat(whole).toString("utf8").trim().slice(0, 300) || upstream.statusText });
+			return;
+		}
 		if (watch) {
 			const loop = watch.tripped !== null;
-			options.onReply({ promptTokens: watch.promptTokens, finish: loop ? "stop" : watch.finish, loop, counts: watch.counts });
+			const outcome = loop ? "loop" : signal.aborted ? "closed" : broke !== null || watch.finish === null ? "cut" : "done";
+			end(upstream.status, outcome, { finish: watch.finish, counts: watch.counts, ...(broke !== null && !signal.aborted ? { error: broke } : {}) });
+			options.onReply?.({ promptTokens: watch.promptTokens, finish: loop ? "stop" : watch.finish, loop, counts: watch.counts });
 			return;
 		}
 		let reply: { usage?: { prompt_tokens?: unknown }; choices?: Array<{ finish_reason?: unknown }> } = {};
@@ -384,7 +427,8 @@ export async function relayChat(body: Record<string, unknown>, target: NotebookT
 		const finish = typeof reply.choices?.[0]?.finish_reason === "string" ? reply.choices[0].finish_reason as string : null;
 		const counts: RelayCounts = { promptTokens: null, cachedTokens: null, promptMs: null, outputTokens: null, outputMs: null };
 		readCounts(reply as Record<string, unknown>, counts);
-		options.onReply({ promptTokens, finish, loop: false, counts });
+		end(upstream.status, signal.aborted ? "closed" : broke !== null || finish === null ? "cut" : "done", { finish, counts, ...(broke !== null && !signal.aborted ? { error: broke } : {}) });
+		options.onReply?.({ promptTokens, finish, loop: false, counts });
 		return;
 	}
 	// Text-only bridge (a pi model without the OpenAI chat API). marimo
@@ -400,8 +444,11 @@ export async function relayChat(body: Record<string, unknown>, target: NotebookT
 	try {
 		text = await target.complete(system, turns, thinkingLevel(body.model, options.thinking ?? "low"), signal);
 	} catch (error) {
-		return sendRelayError(res, 502, `the notebook's model did not answer: ${error instanceof Error ? error.message : String(error)}`);
+		const message = error instanceof Error ? error.message : String(error);
+		end(502, signal.aborted ? "closed" : "failed", { error: message });
+		return sendRelayError(res, 502, `the notebook's model did not answer: ${message}`);
 	}
+	end(200, "done", { finish: "stop" });
 	const id = `chatcmpl-${Date.now()}`;
 	const created = Math.floor(Date.now() / 1000);
 	const model = typeof body.model === "string" ? body.model : target.label;

@@ -23,7 +23,7 @@ import { randomBytes } from "node:crypto";
 import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync , renameSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { CODE_SEARCHERS } from "../codesearch.ts";
@@ -135,7 +135,8 @@ import { FILE_TYPES, indexSummary, listLibrary, listReports, listSearchRuns, rep
 import { applyCardFilters, cardRows, describeCardFilters, hasCardFilters, parseCardFilters } from "./results.ts";
 import { revealFolder } from "./open.ts";
 import { checkTools, MarimoManager, openTerminal, uvPython } from "./marimo.ts";
-import { modelsList, relayChat, relayModelNames, sendRelayError, type NotebookTarget } from "./nbrelay.ts";
+import { modelsList, relayChat, relayModelNames, sendRelayError, type NotebookTarget, type RelayEnd } from "./nbrelay.ts";
+import { appendRelayLog, relayLogLine, relayLogPath } from "./relaylog.ts";
 import { afterReply, answerRoom, type ContextState, contextParts, firstQuestion, freshState, messageChars, serverWindow, trimForContext } from "./nbcontext.ts";
 import { notebookBases, deleteNotebookFolder, listNotebookEntries, notebookFolderByDir, AGENTS_FILE, METHODS_FILE, PROGRESS_FILE, progressTemplate, AGENTS_PARTS, type AgentsPart, agentsMarkdown, chosenPackages, collectionAgentsMarkdown, collectionHeadMarkdown, collectionMethodsText, collectionStem, ensureNotebookDir, findNotebookDir, headMarkdown, type HeadSection, isNotebookName, listNotebooks, methodsSystemText, nextNotebookName, notebookFolderBase, notebookFolderBases, notebooksIn, notebookStem, type NotebookPaper, PACKAGE_CHOICES, readLlmContext, setupNames, starterNotebookOf, withHeadMarkdown, writeLlmContext, type HeadFacts } from "../notebook.ts";
 import { CHATS_PART, collectionFolderName, ensurePaperDir, findPaperDir, folderCollectionName, paperDirs, NOTES_PART, REPORTS_PART, setWorkHome, storePlaces, workHome, writePaperText } from "../store.ts";
@@ -2071,7 +2072,10 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 					const state = states.get(chat);
 					if (state) states.set(chat, { ...afterReply(state, sentChars, reply.promptTokens, reply.finish, estimate, reply.counts.cachedTokens), at: Date.now() });
 				};
-				return relayChat(body, target, res, abort.signal, { extra, thinking: notebookThinking(), prepare, onReply });
+				const logFile = relayLogPath(root);
+				const notebook = relative(root, session.folder) || session.folder;
+				const onEnd = (end: RelayEnd) => appendRelayLog(logFile, relayLogLine(new Date(), notebook, target.label, end));
+				return relayChat(body, target, res, abort.signal, { extra, thinking: notebookThinking(), prepare, onReply, onEnd });
 			}
 			return sendRelayError(res, 404, "not supported by the notebook relay");
 		}

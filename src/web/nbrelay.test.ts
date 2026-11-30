@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { hiddenPaths, marimoArgs, sandboxArgs, terminalCommand } from "./marimo.ts";
-import { appendSystem, contentText, LOOP_LINE_REPEATS, LoopWatch, mergeSystemMessages, THINKING_BUDGET, thinkingLevel, modelsList, NO_THINKING_SUFFIX, relayChat, type RelayReply, relayModelNames, shapeRequest, THINKING_SUFFIX, thinkingOf, transcript, type NotebookTarget } from "./nbrelay.ts";
+import { appendSystem, contentText, LOOP_LINE_REPEATS, LoopWatch, mergeSystemMessages, THINKING_BUDGET, thinkingLevel, modelsList, NO_THINKING_SUFFIX, relayChat, type RelayEnd, type RelayReply, relayModelNames, shapeRequest, THINKING_SUFFIX, thinkingOf, transcript, type NotebookTarget } from "./nbrelay.ts";
 
 // Model names: the thinking switch only for local servers.
 assert.deepEqual(relayModelNames(), ["LLM"]);
@@ -96,6 +96,19 @@ const upstream = createServer((req: IncomingMessage, res) => {
 			}, 1);
 			return;
 		}
+		if ((JSON.parse(body) as { slow?: unknown }).slow) {
+			// One piece, then nothing for a while (marimo closes meanwhile).
+			res.writeHead(200, { "content-type": "text/event-stream" });
+			res.write('data: {"choices":[{"delta":{"content":"Par"}}]}\n\n');
+			const timer = setTimeout(() => res.end(), 3000);
+			res.on("close", () => clearTimeout(timer));
+			return;
+		}
+		if ((JSON.parse(body) as { fail?: unknown }).fail) {
+			res.writeHead(500, { "content-type": "application/json" });
+			res.end('{"error":{"message":"out of memory"}}');
+			return;
+		}
 		if ((JSON.parse(body) as { tools?: unknown }).tools) {
 			// Thinking, a tool call in two pieces, llama.cpp's timings.
 			res.writeHead(200, { "content-type": "text/event-stream" });
@@ -118,9 +131,13 @@ const front = createServer(async (req, res) => {
 	const target: NotebookTarget = req.url === "/text"
 		? { kind: "text", label: "pi/claude", local: false, complete: async (system, turns, thinking) => `${system}|${turns.map((turn) => turn.text).join(",")}|${thinking}` }
 		: { kind: "openai", v1: `http://127.0.0.1:${port}/v1`, headers: { authorization: "Bearer secret" }, model: "m", label: "m", local: true };
-	await relayChat(JSON.parse(body), target, res, AbortSignal.timeout(5000), { onReply: (reply) => replies.push(reply) });
+	// As the server does: marimo closing the connection aborts the request.
+	const abort = new AbortController();
+	res.on("close", () => abort.abort());
+	await relayChat(JSON.parse(body), target, res, abort.signal, { onReply: (reply) => replies.push(reply), onEnd: (end) => ends.push(end) });
 });
 const replies: RelayReply[] = [];
+const ends: RelayEnd[] = [];
 await new Promise<void>((resolve) => front.listen(0, "127.0.0.1", resolve));
 try {
 	const url = `http://127.0.0.1:${(front.address() as AddressInfo).port}`;
@@ -142,6 +159,23 @@ try {
 	await (await fetch(`${url}/openai`, { method: "POST", body: JSON.stringify({ model: "LLM", stream: true, tools: [{ type: "function" }], messages: [{ role: "user", content: "q" }] }) })).text();
 	const counted = replies.at(-1)!;
 	assert.deepEqual([counted.finish, counted.counts.promptTokens, counted.counts.cachedTokens, counted.counts.outputTokens], ["tool_calls", 2000, 1800, 40]);
+	// onEnd tells how each request ended: no end mark = cut, loop, done.
+	assert.deepEqual(ends.map((end) => [end.status, end.outcome, end.finish]), [[200, "cut", null], [200, "loop", null], [200, "done", "tool_calls"]]);
+	assert.equal(ends[2].counts.outputTokens, 40);
+	// A refusing model server: failed, with its message.
+	const failed = await fetch(`${url}/openai`, { method: "POST", body: JSON.stringify({ model: "LLM", stream: true, fail: true, messages: [{ role: "user", content: "q" }] }) });
+	assert.equal(failed.status, 500);
+	await failed.text();
+	assert.deepEqual([ends.at(-1)!.status, ends.at(-1)!.outcome], [500, "failed"]);
+	assert.match(ends.at(-1)!.error ?? "", /out of memory/);
+	// marimo closes the connection in the middle of an answer: closed.
+	const leave = new AbortController();
+	const slow = await fetch(`${url}/openai`, { method: "POST", body: JSON.stringify({ model: "LLM", stream: true, slow: true, messages: [{ role: "user", content: "q" }] }), signal: leave.signal });
+	const reader = slow.body!.getReader();
+	await reader.read();
+	leave.abort();
+	await new Promise((resolve) => setTimeout(resolve, 200));
+	assert.deepEqual([ends.at(-1)!.status, ends.at(-1)!.outcome], [200, "closed"]);
 	// Text bridge: SSE in the OpenAI shape; marimo's tools left out.
 	const text = await (await fetch(`${url}/text`, { method: "POST", body: JSON.stringify({ stream: true, messages: [{ role: "system", content: "S" }, { role: "user", content: "hi" }] }) })).text();
 	assert.match(text, /"content":"S\|hi\|low"/);
@@ -150,6 +184,7 @@ try {
 	assert.equal(plain.choices[0].message.content, "|hi|low");
 	const withTools = await fetch(`${url}/text`, { method: "POST", body: JSON.stringify({ tools: [{ type: "function" }], tool_choice: "auto", messages: [{ role: "user", content: "hi" }] }) });
 	assert.equal(withTools.status, 200);
+	assert.deepEqual(ends.slice(-3).map((end) => end.outcome), ["done", "done", "done"]);
 } finally {
 	front.close();
 	upstream.close();

@@ -13,6 +13,10 @@ All notable changes to this package are listed here. The format follows
   Overleaf. Fields come from the DOI registry; keys in the Google Scholar
   form (balde2022low); papers without a DOI get an entry from the
   library's own record.
+- Notebook: a log of the model requests in
+  `system/logs/notebook-relay.log` (one line each: how it ended, tokens,
+  time, error), for finding out why an answer in marimo's chat broke off.
+  Kept below 512 KB.
 - Notebook: the relay stops an answer that loops. When the model
   repeats one line 40 times, the answer ends with a note in marimo's
   chat instead of running on until the length limit.
