@@ -145,9 +145,11 @@
       <button type="button" class="icon" id="btn-nb-head" title="Insert the paper's details: title, authors, year, journal, DOI, citations" aria-label="Insert paper details"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6.5" width="15.5" height="13" rx="2"/><circle cx="6.8" cy="12.1" r="1.8"/><path d="M4.1 16.9c.5-1.4 1.5-2.1 2.7-2.1s2.2.7 2.7 2.1M11.6 10.7h3.6M11.6 13.5h3.6M11.6 16.3h2.4M20.5 1.5v5M18 4h5"/></svg></button>
       <button type="button" class="icon" id="btn-nb-folder" title="Show the notebook folder" aria-label="Show folder"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg></button>
       <span class="nbsafe" id="nb-safe" hidden></span>
-      <button type="button" class="nbllm" id="btn-nb-llm" aria-label="LLM in the notebook"><span class="dot idle" id="dot-nb-llm"></span>LLM<span class="nbctx" id="nb-ctx" hidden></span></button>
+      <button type="button" class="nbllm" id="btn-nb-llm" aria-haspopup="menu" aria-expanded="false"><span class="dot idle" id="dot-nb-llm"></span><span class="nbllmname" id="nb-llm-name">LLM</span><span class="nbllmthink" id="nb-llm-think"></span><svg class="caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10l5 5 5-5"/></svg></button>
+      <button type="button" class="nbctxbtn" id="btn-nb-ctx" aria-expanded="false" hidden><span class="ctxbar"><i id="nb-ctx-fill"></i></span><span id="nb-ctx-text"></span></button>
     </div>
     <div class="nbbody">
+      <div class="nbctxbox" id="nb-ctxbox" hidden></div>
       <div class="nbstatus" id="nb-status" hidden></div>
       <iframe class="nbframe" id="nb-frame" title="Notebook" hidden></iframe>
     </div>
@@ -267,7 +269,6 @@
     </div>
   </div>
   <div class="kv store"><span title="Settings, searches, indexes and other files the program keeps">Config &amp; data</span><div class="folders" id="set-store"></div></div>
-  <div class="kv" id="row-nb-cells"><span title="The relay sends the notebook's cells at the end of each chat message instead of at the start. The model server can then reuse the rest of the conversation from its cache: after a changed cell a local model answers in seconds instead of minutes">Notebook cells last</span><label class="switchrow"><input type="checkbox" id="set-nb-cells"><span id="set-nb-cells-state"></span></label></div>
   <div class="kv" id="row-nb-sandbox"><span title="Paper notebooks run in a sandbox: only the paper's notebook folder is writable; your keys, notes and other folders stay hidden (Linux, bubblewrap)">Notebook sandbox</span><label class="switchrow"><input type="checkbox" id="set-nb-sandbox"><span id="set-nb-sandbox-state"></span></label></div>
 
   <h4>Saved data</h4>

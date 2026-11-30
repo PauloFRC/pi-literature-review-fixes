@@ -30,7 +30,7 @@ export const METHODS_FILE = "methods.md";
 /** Which method sections marimo's chat gets (per paper folder). */
 export const LLM_CONTEXT_FILE = ".llm-context.json";
 /** The marimo release the notebooks are written for and started with. */
-export const MARIMO_VERSION = "0.25.2";
+export const MARIMO_VERSION = "0.26.0";
 /** Marks the head cell (the paper's details). */
 export const HEAD_MARK = "# pi-literature-review: paper head";
 
@@ -470,6 +470,11 @@ export interface AgentsInput {
  * rules that save context. Written for any model; a large one loses
  * nothing by it.
  */
+/** How a notebook is laid out: as a recipe the user can follow and check
+ * step by step. Given to marimo's chat (its rules) and to terminal agents
+ * (AGENTS.md). */
+export const RECIPE_RULE = "Build the notebook as a recipe, one step per step of the method. Each step: a Markdown cell \"## Step n: <name>\" (what the paper does, with section and page; the values used; what the user must set), then short code cells, then a result the user can see: a number or a small table, and a plot whenever the result is an image, a line, a map or a series (draw spatial results over the image they come from). Prefer short cells over large functions.";
+
 function workingRules(notebook: string, hasMethods: boolean, collection: boolean): string[] {
 	const source = hasMethods ? `\`${METHODS_FILE}\`` : collection ? "the papers' PDFs" : "the paper's PDF";
 	return [
@@ -479,12 +484,13 @@ function workingRules(notebook: string, hasMethods: boolean, collection: boolean
 		`2. Read ${source} once.${hasMethods ? " Open the PDF only for a detail it does not hold, a few pages at a time." : ""}`,
 		`3. Read \`${notebook}\` once.`,
 		`4. Write the plan into \`${PROGRESS_FILE}\`: one step per step of the method, each with the values it needs and the page they come from.`,
-		`5. Do one step at a time: one function per step, then run \`uvx marimo@${MARIMO_VERSION} check ${notebook}\` and fix what it reports. Then mark the step done in \`${PROGRESS_FILE}\` and write the next one.`,
+		`5. Do one step at a time, laid out as the recipe below, then run \`uvx marimo@${MARIMO_VERSION} check ${notebook}\` and fix what it reports. Then mark the step done in \`${PROGRESS_FILE}\` and write the next one.`,
 		"6. When the plan is done: stop and report what runs, what was checked with numbers, and what was not checked. Do not polish.",
 		"",
 		"## Rules",
 		"",
 		`- Do not invent data, values or page citations; when ${collection ? "a paper" : "the paper"} leaves a value open, say so and mark your assumption in a Markdown cell.${collection ? " Name the paper you take a value from." : ""}`,
+		`- ${RECIPE_RULE}`,
 		"- marimo: a name may be defined in one cell only; the setup cell already imports the packages. Work with the running notebook through the marimo-pair skill when it is available; otherwise edit the .py file.",
 		"- Read files longer than 150 lines in parts; never read a file twice.",
 		"- Never repeat a failed command unchanged: read the error, change something. The same failure twice: write it into the progress file and ask the user.",
@@ -624,14 +630,15 @@ export interface MarimoConfigInput {
 	cssFile?: string;
 }
 
-/** marimo's user configuration for one notebook process: chat in Manual
- * mode on our relay, the model picker, a rule against repeated imports. */
+/** marimo's user configuration for one notebook process: chat in Ask
+ * mode on our relay, the model picker, the rules (no repeated imports,
+ * the recipe layout). */
 export function marimoConfig(input: MarimoConfigInput): string {
 	const ids = input.models.map((model) => `openai_compatible/${model}`);
-	const rules = `The notebook's setup cell already imports ${input.setupNames.join(", ")}. Never import them again in another cell: marimo allows each name in one cell only. Answer with complete cells.`;
+	const rules = `The notebook's setup cell already imports ${input.setupNames.join(", ")}. Never import them again in another cell: marimo allows each name in one cell only. Answer with complete cells. ${RECIPE_RULE}`;
 	const lines = [
 		"[ai]",
-		`mode = "manual"`,
+		`mode = "ask"`,
 		`rules = ${tomlString(rules)}`,
 		"",
 		"[ai.models]",

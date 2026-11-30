@@ -308,6 +308,7 @@ Adapter and engine of a stage share their basename.
 | `src/outline.ts` | a paper's sections from its PDF: bookmarks, else numbered heading lines, else pages; text, page, words, proposed ticks (title words, then refineTicks: gaps between ticked siblings, no checking/place sections, nothing after the results heading) |
 | `src/corpus.ts` | corpus PDFs (`libraryFiles`), library matching, embedding-index cache |
 | `src/library.ts` | recursive capped walk of PDF folders, `inbox/`, `meta/` twins by path hash |
+| `src/bibtex.ts` | BibTeX export: entries from doi.org (registry), Google-Scholar keys, tidying, record fallback, cache |
 | `src/folderfix.ts` | a renamed or moved PDF folder found again (`findMovedFolder`), twins and `paper.json` carried along (`moveFolderRecords`) |
 | `src/folderpick.ts` | system folder and file windows (zenity/kdialog, osascript, PowerShell), no shell |
 | `src/adopt.ts` | adoption of loose PDFs: identifier from the PDF text, verified by lookup |
@@ -341,8 +342,8 @@ Adapter and engine of a stage share their basename.
 | `src/web/open.ts` | open the browser or a folder without a shell |
 | `src/web/static-gen.ts` | writes `static/pdfjs-find.mjs` from `src/pdfjs-find.ts` and `static/notemd.mjs` from `src/notemd.ts` |
 | `src/web/marimo.ts` | marimo processes per notebook (uvx, free port, token, readiness, idle stop, at most 3), bubblewrap arguments, uv / bwrap checks, system terminal |
-| `src/web/nbrelay.ts` | the notebook relay: marimo's OpenAI requests to the Coding Notebook LLM (system messages merged, cells moved last, thinking level and budget, loop stop, prepare/onReply hooks for trimming, text bridge for non-OpenAI Pi models) |
-| `src/web/nbcontext.ts` | context of the notebook chat: the model's window (Pi data or the local server), token estimate corrected by the server's count, staged trimming with a stage kept per chat |
+| `src/web/nbrelay.ts` | the notebook relay: marimo's OpenAI requests to the Coding Notebook LLM (system messages merged, thinking level and budget, loop stop, prepare/onReply hooks for trimming, the server's counts (usage, llama.cpp timings) for the context display, text bridge for non-OpenAI Pi models without tools) |
+| `src/web/nbcontext.ts` | context of the notebook chat: the model's window (Pi data or the local server), token estimate corrected by the server's count, staged trimming with a stage kept per chat, marimo's cell updates folded into the first question when turns are left out, the parts of a request (instructions, method sections, tools, cells, conversation) |
 | `src/web/marimo-probe.ts` | upgrade probe for a marimo version (`node src/web/marimo-probe.ts [version]`; needs uv and the network) |
 | `src/web/static/` | `index.html`, `app.js`, `style.css`; `pdfview.html` + `pdfview.js` (PDF viewer with passage highlight); `prisma.html` (diagram viewer); `pdfjs-find.mjs` (generated) |
 | `src/provider.ts` | model provider interface and the endpoint provider for standalone use |

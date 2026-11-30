@@ -23,7 +23,7 @@ npx pi-literature-review web [--port N] [--no-open] [--root DIR]
 ```
 
 - Port: 37619 by default, a free port when it is taken (a second server, another program). The browser keeps its view settings per address, so the same port keeps them from start to start.
-- Kept per browser: rail width, the rail's opened lists (History, Library, library folders; the two stage blocks start closed and open as they were left), notes text size, zoom and page view, report layout.
+- Kept per browser: rail width, whether the rail is folded away, the rail's opened lists (History, Library, library folders; the two stage blocks start closed and open as they were left), notes text size, zoom and page view, report layout.
 
 - Needs Node.js 22.19 or newer. `npm install -g pi-literature-review` installs the command for good; from a checkout: `node src/cli.ts web`.
 - LLM: `llm.chatModel` with its address; empty = the generation model (`llm.generateModel`). Both are set under Settings.
@@ -36,12 +36,13 @@ Models in detail: [Requirements](requirements.md). How the installed command run
 
 | Area | Content |
 |---|---|
-| Rail (left) | Two stage blocks, library, History, status line, info, Settings, GitHub and npm links. Width draggable (10-30 rem, kept per browser; double click resets). |
+| Rail (left) | Two stage blocks, library, History, status line, info, Settings, GitHub and npm links. Width draggable (10-30 rem, kept per browser; double click resets). The handle on its right border folds it away; while folded, a tab at the left screen edge (mid height) brings it back. |
 | Center | Start screen, results page (stage 1) or chat (stage 2) |
 | Panel (right) | Reports, citation graphs, PDFs |
 
 - Every page load opens a new conversation on the start screen. The previous one stays in History; a running job keeps running in it.
 - The package name in the rail also returns to the start screen.
+- Switching to a chat, notes or a notebook: the old view goes at once; the pulsing pi mark shows only when loading takes longer than 0.4 s, and the new view fades in.
 - Narrow screens (48 rem and less, phones): one column. The rail is a drawer from the left, closed at start, opened by the menu button top left; choosing an entry or tapping beside it closes it. The panel covers the whole screen.
 - Status line: model, embeddings and thinking levels. A local model or embedding server that does not answer shows a red dot (probed on every state read).
 
@@ -189,7 +190,7 @@ Sources are chosen in the library of the rail: tick, then pick an action from th
 
 A tick in the library only selects: the open chat, its sources and the PDF stay as they are.
 
-- A tick box before every folder and paper. A ticked folder includes its subfolders; its papers show ticked and locked. Every top folder ticked = whole library.
+- A tick box before every folder and paper. A ticked folder includes its subfolders; its papers show ticked. Unticking one of them inside a ticked folder keeps the rest: the folder tick becomes ticks of everything else in it. Ticking every paper and subfolder of a folder one by one ticks the folder. Every top folder ticked = whole library.
 - From one selected PDF on, a counter "3 ▾" sits right of **Library**, with **×** beside it to clear all ticks. A click on the counter opens the menu:
 
 | Item | What it does |
@@ -198,6 +199,7 @@ A tick in the library only selects: the open chat, its sources and the PDF stay 
 | **AI paper report** | The same new chat, then the Report window (summary, synthesis); the report is written at once. |
 | **Open notes editor** | One paper: its own notes. Several: their [shared notes](#shared-notes-and-notebooks), with their PDFs as tabs A, B ... (2 to 8 papers). |
 | **Open notebook** | One paper: its own notebook. Several: their shared notebook, PDFs as tabs like the notes. |
+| **BibTeX for LaTeX** | A window with one entry per paper (copies with the same DOI merged): its citation key and title, **Download references.bib**, **Copy**. Fields from the DOI registry via doi.org (`POST /api/bibtex`, `src/bibtex.ts`; cached in `system/bibtex/`, at most two requests at a time, no contact address sent); keys in the Google Scholar form (`balde2022low`: first author, year, first title word that is not a filler word; `a`, `b` on a clash); capitals inside title words braced, dashes as `--`, url and ISSN left out. A paper without a DOI or registry answer: an entry from the library record (title, authors, year), shown amber. No language model. Not in the live demo. |
 
 - Above a chat over several chosen papers, the title bar names them all; Notes and Notebook in its switch open their shared notes or notebook.
 - The two AI items carry a spark in their icon. The notes and notebook icons are the same as in the view switch and the library rows.
@@ -220,7 +222,7 @@ Under **Summarize & synthesize**, order: tree, **+ Add folder**, find box.
 
 - Tree: each PDF folder with its subfolders, a legacy `lit-selection/`, and last **Added Documents** (`inbox/`). Counts per folder.
 - Hover on a folder: show in the file manager, trash (removes it from the library; files stay; a folder read automatically is remembered as ignored).
-- A paper reads "year authors · title", else its file name. Hover shows a small bar just right of the sidebar, level with the row, so the title keeps its width. It holds the same four buttons as the selection menu: **AI paper chat** (the PDF and its newest chat), **AI paper report** (a new chat over this paper that writes a report), **Open notes editor**, **Open notebook**. A green dot in a button: the paper already has chats, a report, notes or a notebook. Paper info: the **i** in the PDF panel head. A cut-off title shows in full after the pointer rests on the row for 1.5 s.
+- A paper reads "year authors · title", else its file name. Hover shows a small bar just right of the sidebar, level with the row, so the title keeps its width. It holds the four buttons of the selection menu and the paper info: **AI paper chat** (the PDF and its newest chat), **AI paper report** (no report yet: a new chat over this paper that writes one; with a report: opens the newest one as a window, a new one comes from the **Report** button in its chat), **Open notes editor**, **Open notebook**, **i** (paper info, also in the PDF panel head; not shown on the bar of a selection). A green dot in a button: the paper already has chats, a report, notes or a notebook. A paper report that finishes while another view is open is announced by a short note ("Paper report ready: Vos 2019"). A cut-off title shows in full after the pointer rests on the row for 1.5 s.
 - A click on a paper title opens the PDF and continues its newest chat; without one, a new chat starts.
 - Above a paper's chat, right of its title: a speech bubble with **+** starts a blank chat about the paper (the PDF stays); the clock lists the paper's chats (first question, date, number of questions, the open one marked) and opens the one clicked.
 - Find box: keeps papers whose title, authors, year, file name or keywords hold every typed word. Esc restores the tree.
@@ -255,6 +257,7 @@ A PDF the library already holds byte for byte is not copied again: the library o
 - The panel shows one tab per cited paper plus the chat's report.
 - Answers show prose and marks only; passage lists and provenance stay in the HTML reports.
 - A short message (8 words or fewer, no "?", no question opening, no joining word) first gets a model check (20 s cap). Small talk gets a short reply without lookup; anything else, a failure or a timeout is looked up as usual.
+- Quote card: a long text pasted into the box (200 characters or more, or with a line break) becomes a card above it (up to 4000 characters, × removes it); the question is sent with the quote in front of it. The notes' chat button fills the same card.
 - Example questions in the placeholder come from the chosen papers' names and author keywords (`src/web/keywords.ts`), then are reworded once by the model (`POST /api/chat/examples`, no thinking, 6 s cap, code gate in `src/web/examples.ts`). Placeholder only; never part of an answer.
 
 ### Answer sources
@@ -320,7 +323,9 @@ One note per library paper, written beside its PDF.
 - The caret never rests inside a picture: it moves on to the line before or after it.
 - Quote from the PDF: text selected in the viewer becomes a quote with "(Author Year, p. N)" linked to its page; a word split by a hyphen at a line end is joined again.
 - AI corrector: selected text gets small buttons beside it, **spelling** (spelling, grammar, punctuation) and **wording** (alternative phrasing). The LLM runs with thinking off and is told the text's language (detected from its common small words). Fixed code (`src/web/proofread.ts`) checks the answer: a line break inside a paragraph is sent as a space (the model may join lines; a break goes only where its space is replaced); spelling allows only a correction (same paragraphs, length 70-140 %, at most about 30 % of the words changed); wording allows a rewrite but refuses another language, nearly all words replaced, a length outside 50-200 %, and any lost or new number, abbreviation or name with inner capitals or digits. A window opens at once and always reports: the changes (removed struck through, added green) with Apply or Discard, "No spelling or grammar mistakes found", or why nothing is offered. Applied word by word into the text, so bold, links and other marks stay; quotes, links, code and captions are never changed. Undo takes it back. Live demo: the buttons are greyed and open the install window.
-- AI content check: the third button beside selected text checks it against the paper of the notes (a shared note: against its papers), line by line. Lines shorter than three words and lines ending in a colon are left out; at most 60 lines. For each line the paper's index is searched for passages (plus passages that hold the line's numbers), and the LLM, with thinking off, names a verdict, a passage and a quote. Fixed code decides what is shown: **Supported** and **Contradicted** exist only with a passage of the paper and a quote that stands in it word for word, otherwise the line is **Not found in the paper**. Numbers are compared by code: every number of the line (two digits or more, or with a decimal point) that the cited passage does not hold is listed, with whether it stands elsewhere in the paper. The results stand in a bar under the note; a click on a page opens the passage in the PDF. The note is never changed. A line takes about 15 seconds on a small local model.
+- The buttons beside selected text come in two groups: **Writing** (spelling, wording) and **Content** (content check, chat).
+- Chat: the selected text goes as a quote card above the box of the paper's chat (a shared note: the chat that is open), which then waits for the question.
+- AI content check: the **Content** group's first button checks it against the paper of the notes (a shared note: against its papers), line by line. Lines shorter than three words and lines ending in a colon are left out; at most 60 lines. For each line the paper's index is searched for passages (plus passages that hold the line's numbers), and the LLM, with thinking off, names a verdict, a passage and a quote. Fixed code decides what is shown: **Supported** and **Contradicted** exist only with a passage of the paper and a quote that stands in it word for word, otherwise the line is **Not found in the paper**. Numbers are compared by code: every number of the line (two digits or more, or with a decimal point) that the cited passage does not hold is listed, with whether it stands elsewhere in the paper. The results stand in a bar under the note; a click on a page opens the passage in the PDF. The note is never changed. A line takes about 15 seconds on a small local model.
 - Paper details: one button inserts title, authors, year, journal, DOI (or arXiv id) and citations, as in the paper's info window (library record; journal and citations from OpenAlex with the date of the count).
 - Page: always blank. Lined and grid pages are still in the code and in a note's front matter (`background`), but not offered or shown.
 - Enter starts the next paragraph on the next line, without an empty line between (lists, quotes, tables and pictures keep a line of space around them).

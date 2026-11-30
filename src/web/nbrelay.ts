@@ -8,21 +8,20 @@
  *    templates, e.g. Qwen 3.5 on llama.cpp, accept only one at the start)
  *    and appends the paper's method sections when the user switched them
  *    on (invisible in the notebook, read anew on every request),
- *  - offers marimo fixed model names ("LLM", "LLM (thinking on)", "LLM
- *    (thinking off)"), so the picker never goes stale when the Settings
- *    change while marimo runs,
- *  - sets the notebook's thinking level (Settings, default "low"; the
- *    picker's "thinking off" switches it off): local servers get the
+ *  - offers marimo one fixed model name ("LLM"), so the picker never goes
+ *    stale when the Settings change while marimo runs,
+ *  - sets the notebook's thinking level (Settings or the notebook head,
+ *    default "low"): local servers get the
  *    template switch plus a token budget, online models that think get
  *    reasoning_effort, the text bridge the level,
- *  - moves the notebook's cells from the system message to the last user
- *    message, so the model server can reuse the rest from its cache,
  *  - keeps an online service's key here (marimo never sees it),
  *  - stops a streamed answer that loops (one line repeated over and over)
- *    and ends it with a note in the chat.
+ *    and ends it with a note in the chat,
+ *  - reads the server's counts at the end (prompt tokens, from cache) for
+ *    the context display.
  * Models that do not speak the OpenAI chat API (inside pi, e.g. Anthropic)
- * get a text-only bridge: enough for marimo's Manual mode, not for its
- * agent mode (tool calls).
+ * get a text-only bridge: marimo's tools are left out, the model answers
+ * in text.
  */
 
 import type { ServerResponse } from "node:http";
@@ -64,14 +63,15 @@ export interface ChatTurn {
 	text: string;
 }
 
-/** The names marimo's model picker shows: fixed, whatever model the
- * Settings name, so a model change needs no marimo restart. */
+/** The names marimo's model picker shows: one fixed name, whatever model
+ * the Settings name, so a model change needs no marimo restart. The
+ * thinking level is set in the notebook head, not in marimo. */
 export function relayModelNames(): string[] {
-	return [RELAY_MODEL, RELAY_MODEL + THINKING_SUFFIX, RELAY_MODEL + NO_THINKING_SUFFIX];
+	return [RELAY_MODEL];
 }
 
-/** true / false when the picked name asks for thinking on / off,
- * undefined = as the server has it. */
+/** true / false when the picked name asks for thinking on / off (names an
+ * older marimo configuration may still send), undefined = the setting. */
 export function thinkingOf(model: unknown): boolean | undefined {
 	if (typeof model !== "string") return undefined;
 	if (model.endsWith(THINKING_SUFFIX)) return true;
@@ -126,29 +126,13 @@ export function thinkingLevel(model: unknown, setting: ThinkingSetting): Thinkin
 	return setting;
 }
 
-const CELLS = /<code_from_other_cells>[\s\S]*?<\/code_from_other_cells>/g;
-
-/**
- * The notebook's cells moved from the leading system message to the start
- * of the last user message. marimo writes the cells into the system
- * message, so every changed cell made the model server read the whole
- * conversation again (minutes on a laptop); last, only the cells and the
- * question are new. Unchanged when the system message does not hold the
- * cells exactly once or the last message is not the user's.
- */
-export function moveCellsLast(messages: Message[]): Message[] {
-	const [first, ...rest] = messages;
-	const last = rest[rest.length - 1];
-	if (!first || first.role !== "system" || !last || last.role !== "user") return messages;
-	const text = contentText(first.content);
-	const found = text.match(CELLS);
-	if (!found || found.length !== 1) return messages;
-	const system = text.replace(CELLS, "").replace(/\n{3,}/g, "\n\n").trimEnd();
-	const cells = found[0];
-	const content = typeof last.content === "string"
-		? `${cells}\n\n${last.content}`
-		: Array.isArray(last.content) ? [{ type: "text", text: cells }, ...last.content] : cells;
-	return [{ ...first, content: system }, ...rest.slice(0, -1), { ...last, content }];
+/** The server's counts of one request, null when not sent. */
+export interface RelayCounts {
+	promptTokens: number | null;
+	cachedTokens: number | null;
+	promptMs: number | null;
+	outputTokens: number | null;
+	outputMs: number | null;
 }
 
 export interface RelayOptions {
@@ -156,8 +140,6 @@ export interface RelayOptions {
 	extra?: string;
 	/** The notebook's thinking setting (default "low"). */
 	thinking?: ThinkingSetting;
-	/** Move the cells to the end of the request (default on). */
-	cellsLast?: boolean;
 	/** Last change of the shaped messages before they go out (trimming);
 	 * `error` instead refuses the request with that message. */
 	prepare?: (messages: Message[]) => { messages: Message[]; error?: string };
@@ -171,17 +153,16 @@ export interface RelayReply {
 	finish: string | null;
 	/** The relay stopped a loop. */
 	loop: boolean;
+	counts: RelayCounts;
 }
 
 /** The request as it goes upstream: our model, one system message (plus
- * `extra`), the cells last, the thinking level for the kind of server. */
+ * `extra`), the thinking level for the kind of server. */
 export function shapeRequest(body: Record<string, unknown>, target: Extract<NotebookTarget, { kind: "openai" }>, options: RelayOptions = {}): Record<string, unknown> {
 	const level = thinkingLevel(body.model, options.thinking ?? "low");
 	const out: Record<string, unknown> = { ...body, model: target.model };
 	if (Array.isArray(body.messages)) {
-		let messages = mergeSystemMessages(body.messages as Message[]);
-		if (options.cellsLast !== false) messages = moveCellsLast(messages);
-		out.messages = appendSystem(messages, options.extra ?? "");
+		out.messages = appendSystem(mergeSystemMessages(body.messages as Message[]), options.extra ?? "");
 	}
 	if (target.local) {
 		// llama.cpp and compatible servers: the template switch plus a budget.
@@ -265,6 +246,7 @@ class StreamWatch {
 	tripped: string | null = null;
 	promptTokens: number | null = null;
 	finish: string | null = null;
+	counts: RelayCounts = { promptTokens: null, cachedTokens: null, promptMs: null, outputTokens: null, outputMs: null };
 
 	/** Takes the next bytes (null at the end) and returns the complete
 	 * lines among them, to be forwarded. */
@@ -287,6 +269,7 @@ class StreamWatch {
 			this.head = { id: chunk.id, created: chunk.created, model: chunk.model };
 			const usage = chunk.usage as { prompt_tokens?: unknown } | undefined;
 			if (usage && typeof usage.prompt_tokens === "number") this.promptTokens = usage.prompt_tokens;
+			readCounts(chunk, this.counts);
 			const choices = Array.isArray(chunk.choices) ? chunk.choices as Array<{ delta?: Record<string, unknown>; finish_reason?: unknown }> : [];
 			for (const choice of choices) {
 				if (typeof choice.finish_reason === "string") this.finish = choice.finish_reason;
@@ -303,6 +286,29 @@ class StreamWatch {
 	closing(line: string): string {
 		const chunk = (delta: Record<string, unknown>, finish: string | null) => `data: ${JSON.stringify({ ...this.head, object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
 		return `\n${chunk({ content: loopNote(line) }, null)}${chunk({}, "stop")}data: [DONE]\n\n`;
+	}
+}
+
+const num = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null);
+
+/** The counts of a chunk or reply into `counts`: OpenAI usage and
+ * llama.cpp's timings (prompt_n = tokens read anew, cache_n = reused). */
+export function readCounts(chunk: Record<string, unknown>, counts: RelayCounts): void {
+	const usage = chunk.usage as { prompt_tokens?: unknown; completion_tokens?: unknown; prompt_tokens_details?: { cached_tokens?: unknown } } | undefined;
+	if (usage && typeof usage === "object") {
+		counts.promptTokens = num(usage.prompt_tokens) ?? counts.promptTokens;
+		counts.outputTokens = num(usage.completion_tokens) ?? counts.outputTokens;
+		counts.cachedTokens = num(usage.prompt_tokens_details?.cached_tokens) ?? counts.cachedTokens;
+	}
+	const timings = chunk.timings as { prompt_n?: unknown; prompt_ms?: unknown; predicted_n?: unknown; predicted_ms?: unknown; cache_n?: unknown } | undefined;
+	if (timings && typeof timings === "object") {
+		const read = num(timings.prompt_n);
+		const cached = num(timings.cache_n);
+		if (cached !== null) counts.cachedTokens = cached;
+		if (counts.promptTokens === null && read !== null) counts.promptTokens = read + (cached ?? 0);
+		counts.promptMs = num(timings.prompt_ms) ?? counts.promptMs;
+		counts.outputTokens ??= num(timings.predicted_n);
+		counts.outputMs = num(timings.predicted_ms) ?? counts.outputMs;
 	}
 }
 
@@ -362,26 +368,28 @@ export async function relayChat(body: Record<string, unknown>, target: NotebookT
 			// the browser or the model server went away; end what was sent
 		}
 		res.end();
-		if (options.onReply && upstream.ok) {
-			if (watch) options.onReply({ promptTokens: watch.promptTokens, finish: watch.tripped !== null ? "stop" : watch.finish, loop: watch.tripped !== null });
-			else {
-				let reply: { usage?: { prompt_tokens?: unknown }; choices?: Array<{ finish_reason?: unknown }> } = {};
-				try {
-					reply = JSON.parse(Buffer.concat(whole).toString("utf8"));
-				} catch {
-					// not JSON: nothing to learn
-				}
-				const promptTokens = typeof reply.usage?.prompt_tokens === "number" ? reply.usage.prompt_tokens : null;
-				const finish = typeof reply.choices?.[0]?.finish_reason === "string" ? reply.choices[0].finish_reason as string : null;
-				options.onReply({ promptTokens, finish, loop: false });
-			}
+		if (!options.onReply || !upstream.ok) return;
+		if (watch) {
+			const loop = watch.tripped !== null;
+			options.onReply({ promptTokens: watch.promptTokens, finish: loop ? "stop" : watch.finish, loop, counts: watch.counts });
+			return;
 		}
+		let reply: { usage?: { prompt_tokens?: unknown }; choices?: Array<{ finish_reason?: unknown }> } = {};
+		try {
+			reply = JSON.parse(Buffer.concat(whole).toString("utf8"));
+		} catch {
+			// not JSON: nothing to learn
+		}
+		const promptTokens = typeof reply.usage?.prompt_tokens === "number" ? reply.usage.prompt_tokens : null;
+		const finish = typeof reply.choices?.[0]?.finish_reason === "string" ? reply.choices[0].finish_reason as string : null;
+		const counts: RelayCounts = { promptTokens: null, cachedTokens: null, promptMs: null, outputTokens: null, outputMs: null };
+		readCounts(reply as Record<string, unknown>, counts);
+		options.onReply({ promptTokens, finish, loop: false, counts });
 		return;
 	}
-	// Text-only bridge (a pi model without the OpenAI chat API).
-	if (Array.isArray(body.tools) && body.tools.length > 0) {
-		return sendRelayError(res, 400, `${target.label} works in marimo's Manual mode only (agent mode needs a model with an OpenAI-compatible API).`);
-	}
+	// Text-only bridge (a pi model without the OpenAI chat API). marimo
+	// offers its tools with every request; the bridge leaves them out and
+	// answers in text, so tool results never come back.
 	const messages = Array.isArray(body.messages) ? body.messages as Message[] : [];
 	const system = [...messages.filter((message) => message.role === "system" || message.role === "developer").map((message) => contentText(message.content)), options.extra ?? ""].filter(Boolean).join("\n\n");
 	const turns: ChatTurn[] = messages

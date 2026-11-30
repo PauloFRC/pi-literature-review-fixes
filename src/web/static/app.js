@@ -3268,9 +3268,10 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		const level = p.thinking || "off";
 		const thinkingPick = `<button type="button" class="thinkpick" data-thinking="${esc(level)}" aria-haspopup="menu" aria-expanded="false" title="Thinking of the Main LLM (the same as in Settings): above Off, answers can take much longer or break off on modest hardware">${esc(level)}</button>`;
 		const down = (reachable, what) => (reachable === false ? ` <span class="down">-- not running: start ${what} first</span>` : "");
-		$("status").innerHTML = p.model
+		const head = '<span class="statushead" title="The models of the paper chat, the paper reports and the search (Settings: Main LLM, Generation, Embedding). The notebook\'s model is set in the notebook\'s head.">Main models · paper chat, reports</span>';
+		$("status").innerHTML = head + (p.model
 			? `${dot(p.modelReachable)}model <b>${esc(p.model)}</b> ${esc(p.via)}${p.remote ? " (remote service)" : p.remote === false ? ", local" : ""} · <span class="nowrap">thinking ${thinkingPick}</span>${p.generateThinking && p.generateThinking !== (p.thinking || "off") ? `, synthesis ${esc(p.generateThinking)}` : ""}${down(p.modelReachable, "the model server")}<br>${dot(p.embeddingsReachable)}embeddings <b>${esc(p.embeddings)}</b>, ${esc(p.embeddingsVia)}${down(p.embeddingsReachable, "the embedding server")}`
-			: `<span class="dot bad"></span>no model selected ${p.kind === "pi" ? "(choose one with /model in pi)" : "(set the generation model in Settings)"}<br>${dot(p.embeddingsReachable)}embeddings <b>${esc(p.embeddings)}</b>${down(p.embeddingsReachable, "the embedding server")}`;
+			: `<span class="dot bad"></span>no model selected ${p.kind === "pi" ? "(choose one with /model in pi)" : "(set the generation model in Settings)"}<br>${dot(p.embeddingsReachable)}embeddings <b>${esc(p.embeddings)}</b>${down(p.embeddingsReachable, "the embedding server")}`);
 	}
 
 	// Thinking picked in the status line (a small menu above the word):
@@ -3982,51 +3983,135 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 			box.showModal();
 		});
 	}
-	/** The dot beside "LLM" in the notebook head: the model marimo's "LLM"
-	 * entries reach (read afresh), green = a local server answers or an
-	 * online service, red = a local server does not answer or no model. */
+	/**
+	 * The notebook's model in its head: the model marimo's "LLM" reaches
+	 * (read afresh, short name; full name in the tooltip) with its thinking
+	 * level. Dot green = a local server answers or an online service, red =
+	 * a local server does not answer or no model. A click opens a menu:
+	 * thinking off / low / medium / high (the Coding Notebook LLM's own
+	 * setting, next message on), and the Settings for another model.
+	 */
 	async function syncNbLlm() {
 		const dot = $("dot-nb-llm");
 		const button = $("btn-nb-llm");
 		let llm;
 		try { llm = await get(`${BASE}/api/notebook/llm`); } catch (error) { llm = { model: null, error: error.message }; }
+		nb.llm = llm;
 		dot.className = `dot${!llm.model || llm.reachable === false ? " bad" : ""}`;
+		$("nb-llm-name").textContent = llm.model ? llm.model.split("/").pop() : "no model";
+		$("nb-llm-think").textContent = llm.thinking ? `· thinking ${llm.thinking}` : "";
 		const where = !llm.model ? "" : llm.local ? (llm.reachable === false ? ", local, the server does not answer" : ", local") : ", online service (data leaves this machine)";
 		const source = llm.own ? "Coding Notebook LLM in the Settings" : "same as the Main LLM";
 		button.title = llm.model
-			? `marimo's "LLM" entries use ${llm.model}${where} (${source}). Click for the Settings.`
-			: `No model for marimo's chat: ${llm.error || "choose one in the Settings"}. Click for the Settings.`;
+			? `Coding Notebook LLM: ${llm.model}${where} (${source}). marimo's chat and cell generator use it.`
+			: `No model for marimo's chat: ${llm.error || "choose one in the Settings"}`;
 	}
-	$("btn-nb-llm").addEventListener("click", () => openSettingsAt("set-notebook-model"));
-	/** Tokens as "31k". */
+	const nbMenu = document.createElement("div");
+	nbMenu.className = "exportmenu thinkmenu nbmenu";
+	nbMenu.setAttribute("role", "menu");
+	nbMenu.hidden = true;
+	document.body.appendChild(nbMenu);
+	function closeNbMenu() {
+		nbMenu.hidden = true;
+		$("btn-nb-llm").setAttribute("aria-expanded", "false");
+	}
+	$("btn-nb-llm").addEventListener("click", (event) => {
+		event.stopPropagation();
+		if (!nbMenu.hidden) return closeNbMenu();
+		const level = (nb.llm && nb.llm.thinking) || "low";
+		nbMenu.innerHTML = `<div class="mhead">Thinking of the notebook's LLM</div>${THINKING_LEVELS.map((value) => `<button type="button" role="menuitemradio" aria-checked="${value === level}" class="${value === level ? "on" : ""}" data-nb-level="${value}">${value}</button>`).join("")}<hr><button type="button" role="menuitem" data-nb-settings>Change model ...</button>`;
+		const box = $("btn-nb-llm").getBoundingClientRect();
+		nbMenu.style.left = `${Math.round(box.left)}px`;
+		nbMenu.style.top = `${Math.round(box.bottom + 4)}px`;
+		nbMenu.style.bottom = "auto";
+		nbMenu.hidden = false;
+		$("btn-nb-llm").setAttribute("aria-expanded", "true");
+		nbMenu.querySelector(".on")?.focus();
+	});
+	nbMenu.addEventListener("click", async (event) => {
+		const item = event.target.closest("button");
+		if (!item) return;
+		closeNbMenu();
+		if (item.hasAttribute("data-nb-settings")) return openSettingsAt("set-notebook-model");
+		try {
+			await post(BASE + "/api/settings", { notebookThinking: item.dataset.nbLevel });
+			toast(`Notebook thinking: ${item.dataset.nbLevel}`);
+		} catch (error) { toast(error.message); }
+		syncNbLlm();
+	});
+	document.addEventListener("click", (event) => {
+		if (!nbMenu.hidden && !nbMenu.contains(event.target)) closeNbMenu();
+		if (!$("nb-ctxbox").hidden && !$("nb-ctxbox").contains(event.target) && !$("btn-nb-ctx").contains(event.target)) toggleNbCtx(false);
+	});
+	document.addEventListener("keydown", (event) => {
+		if (event.key !== "Escape") return;
+		if (!nbMenu.hidden) closeNbMenu();
+		if (!$("nb-ctxbox").hidden) toggleNbCtx(false);
+	});
+	/** Tokens as "31k" / "2.4k" / "640". */
 	function kTokens(count) {
-		return count >= 1000 ? `${Math.round(count / 1000)}k` : String(count);
+		if (count >= 10000) return `${Math.round(count / 1000)}k`;
+		return count >= 1000 ? `${(count / 1000).toFixed(1)}k` : String(count);
 	}
+	const CTX_PARTS = [
+		["instructions", "marimo's instructions", "#3f6fb0"],
+		["methods", "method sections", "#1c7361"],
+		["tools", "marimo's tools", "#8a6db8"],
+		["cells", "notebook cells", "#c08a2c"],
+		["conversation", "conversation", "#6b6b66"],
+	];
+	function toggleNbCtx(open) {
+		$("nb-ctxbox").hidden = !open;
+		$("btn-nb-ctx").setAttribute("aria-expanded", String(open));
+		if (open) showNbContext(nb.context);
+	}
+	$("btn-nb-ctx").addEventListener("click", (event) => { event.stopPropagation(); toggleNbCtx($("nb-ctxbox").hidden); });
 	/**
-	 * How full the model's context is after marimo's last chat message:
-	 * "31k / 64k", amber once the relay shortens older messages (or the
-	 * prompt nears the limit), red when the last answer was cut at the
-	 * length limit. Hidden until the first message.
+	 * How full the model's context was with marimo's last request: a button
+	 * with a small bar and "31k / 64k" (amber once the relay shortens the
+	 * chat or the prompt nears the limit, red when the last answer was cut),
+	 * and on a click what the request was made of -- marimo's instructions,
+	 * the method sections, marimo's tools, the notebook cells, the
+	 * conversation -- with the room kept for the answer and what is free.
+	 * Hidden until the first message.
 	 */
 	function showNbContext(context) {
-		const box = $("nb-ctx");
-		if (!context || context.used === null || context.used === undefined) { box.hidden = true; return; }
-		box.hidden = false;
-		box.textContent = context.window ? `${kTokens(context.used)} / ${kTokens(context.window)}${context.trimmed ? " trimmed" : ""}` : kTokens(context.used);
-		const room = context.window ? context.window - Math.min(Math.floor(context.window / 2), Math.max(4096, Math.min(16384, Math.round(context.window * 0.2)))) : 0;
-		box.className = `nbctx${context.cut ? " cut" : context.trimmed || (room && context.used > room * 0.8) ? " near" : ""}`;
-		const stages = ["", "code in older answers left out (the cells hold the current code)", "older answers shortened to their first paragraph", "the oldest turns left out (the first question stays)"];
-		const lines = [`Prompt of the last chat message: ${context.used.toLocaleString("en")} tokens.`];
-		if (!context.window) lines.push("The model's context size is unknown, so nothing is shortened.");
-		else {
-			lines.push(`The model's context: ${context.window.toLocaleString("en")} tokens, room is kept for the answer.`);
-			if (context.trimmed) lines.push(`To fit, the relay shortens this chat: ${stages[context.stage]}. Your first question and the last three turns stay whole.`);
+		nb.context = context;
+		const button = $("btn-nb-ctx");
+		if (!context || context.used === null || context.used === undefined) { button.hidden = true; toggleNbCtxHidden(); return; }
+		button.hidden = false;
+		const limit = context.window && context.room ? context.window - context.room : 0;
+		const state = context.cut ? "cut" : context.trimmed || (limit && context.used > limit * 0.8) ? "near" : "";
+		button.className = `nbctxbtn${state ? ` ${state}` : ""}`;
+		$("nb-ctx-text").textContent = context.window ? `${kTokens(context.used)} / ${kTokens(context.window)}` : kTokens(context.used);
+		$("nb-ctx-fill").style.width = context.window ? `${Math.min(100, Math.round((context.used / context.window) * 100))}%` : "0";
+		button.title = "Context of the last chat message: what it is made of";
+		const box = $("nb-ctxbox");
+		if (box.hidden) return;
+		const total = context.window || context.used;
+		const parts = context.parts || {};
+		const bar = CTX_PARTS.filter(([key]) => parts[key] > 0).map(([key, , colour]) => `<i style="width:${((parts[key] / total) * 100).toFixed(2)}%;background:${colour}"></i>`).join("")
+			+ (context.window && context.room ? `<i style="width:${((context.room / total) * 100).toFixed(2)}%;margin-left:auto;background:repeating-linear-gradient(45deg,#e6e6e0 0 2px,#fff 2px 4px)"></i>` : "");
+		const rows = CTX_PARTS.filter(([key]) => parts[key] > 0).map(([key, label, colour]) => `<div class="crow"><i class="sw" style="background:${colour}"></i><b>${label}</b><span>~${kTokens(parts[key])}</span></div>`);
+		if (context.window) {
+			const free = Math.max(0, context.window - context.used - (context.room || 0));
+			if (context.room) rows.push(`<div class="crow"><i class="sw room"></i><b>kept free for the answer</b><span>${kTokens(context.room)}</span></div>`);
+			rows.push(`<div class="crow"><i class="sw free"></i><b>free</b><span>${kTokens(free)}</span></div>`);
 		}
-		if (context.cut) lines.push("The last answer stopped at the length limit: ask for the rest, or start a new chat.");
-		box.title = lines.join("\n");
+		const notes = [];
+		if (context.cached) notes.push(`<div class="cnote">${kTokens(context.cached)} of ${kTokens(context.used)} came from the model server's cache (not read again).</div>`);
+		if (!context.window) notes.push('<div class="cnote">The model\'s context size is unknown, so nothing is shortened.</div>');
+		const stages = ["", "code in older answers left out (the cells hold the current code)", "older answers shortened to their first paragraph", "the oldest turns left out (the first question stays; their cells are kept)", "older tool results left out (the newest five stay)"];
+		if (context.trimmed) notes.push(`<div class="cnote warn">Shortened to fit: ${stages[context.stage]}. Your first question and the last three turns stay${context.stage === 4 ? ", apart from their older tool results" : " whole"}.</div>`);
+		if (context.cut) notes.push('<div class="cnote bad">The last answer stopped at the length limit: ask for the rest, or start a new chat.</div>');
+		box.innerHTML = `<div class="chead">Context of the last message<span>${kTokens(context.used)}${context.window ? ` of ${kTokens(context.window)}` : ""} tokens</span></div><div class="ctxstack">${bar}</div>${rows.join("")}${notes.join("")}`;
+	}
+	function toggleNbCtxHidden() {
+		$("nb-ctxbox").hidden = true;
+		$("btn-nb-ctx").setAttribute("aria-expanded", "false");
 	}
 	/** The notebook's state on the server: the sign of life that keeps
-	 * marimo from the idle stop, and the context line. */
+	 * marimo from the idle stop, and the context button. */
 	async function pollNbStatus() {
 		if (!nbOpen() || !nb.file) return;
 		try {
@@ -4043,7 +4128,9 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		const select = $("nb-file");
 		select.innerHTML = info.notebooks.map((file) => `<option value="${esc(file.name)}">${esc(file.name)}</option>`).join("");
 		select.value = nb.file || "";
-		select.hidden = info.notebooks.length < 2;
+		// Always shown, so a notebook made later (marimo's file panel, a
+		// terminal agent) can be picked at once.
+		select.hidden = info.notebooks.length < 1;
 	}
 	/**
 	 * One plain line for marimo's start: uv rebuilds the notebook's
@@ -4086,7 +4173,7 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		nb.beat = setInterval(() => { if (nbOpen()) syncNbLlm(); }, 60_000);
 		clearInterval(nb.ctxBeat);
 		showNbContext(view.context);
-		nb.ctxBeat = setInterval(pollNbStatus, 4000);
+		nb.ctxBeat = setInterval(pollNbStatus, 3000);
 	}
 	/** The paper's notebook beside its PDF: the setup window first when it has none. */
 	async function openNotebook(base) {
@@ -4120,6 +4207,14 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		if (button) { button.classList.add("has"); button.title = "Open notebook: this paper's notebook"; }
 	}
 	$("nb-file").addEventListener("change", () => startNotebook($("nb-file").value));
+	// The list is read again when the pointer comes near it, so files made
+	// outside this view are offered before it opens.
+	const refreshNbFiles = async () => {
+		if (!nb.base) return;
+		try { nb.info = await get(`${BASE}/api/notebook?${nbQuery(nb.base)}`); fillNbHead(); } catch { /* keeps the last list */ }
+	};
+	$("nb-file").addEventListener("mouseenter", refreshNbFiles);
+	$("nb-file").addEventListener("focus", refreshNbFiles);
 	$("btn-nb-new").addEventListener("click", async () => {
 		if (!nb.base) return;
 		const file = await setupNotebook(nb.base, nb.info, "create");
@@ -4206,7 +4301,8 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 	}
 	$("btn-add-folder").addEventListener("click", async () => { if (await addFolder()) $("rail-library").open = true; });
 	/** The rail's boxes show the selection (not the chat's sources): a
-	 * ticked folder ticks (and locks) everything under it. */
+	 * ticked folder ticks everything under it; those ticks stay clickable
+	 * (untickInside). */
 	function syncLibraryTicks() {
 		const c = state.sel;
 		syncSelCount();
@@ -4217,14 +4313,55 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		for (const input of box.querySelectorAll("input[data-tick-folder]")) {
 			const path = input.dataset.tickFolder;
 			const under = !c.whole && [...c.folders].some((folder) => isInside(path, folder));
-			input.checked = c.whole || ticked(path);
-			input.disabled = under;
+			input.checked = c.whole || ticked(path) || under;
 		}
 		for (const input of box.querySelectorAll("input[data-tick-paper]")) {
 			const folder = input.closest("details.lfolder");
 			const under = folder && ticked(folder.querySelector(":scope > summary input[data-tick-folder]").dataset.tickFolder);
 			input.checked = c.whole || under || c.papers.has(input.dataset.tickPaper);
-			input.disabled = c.whole || Boolean(under);
+		}
+	}
+	/** A paper or subfolder unticked inside a ticked folder (or the whole
+	 * library): the folder's tick becomes ticks of everything else in it,
+	 * level by level down to the unticked item. True when it applied. */
+	function untickInside(input) {
+		const c = state.sel;
+		const item = input.closest(input.dataset.tickFolder ? "details.lfolder" : "a.item.paper");
+		const folderOf = (details) => details.querySelector(":scope > summary input[data-tick-folder]").dataset.tickFolder;
+		const chain = [item];
+		let top = null;
+		for (let details = item.parentElement.closest("details.lfolder"); details; details = details.parentElement.closest("details.lfolder")) {
+			chain.push(details);
+			if (c.folders.has(folderOf(details))) { top = details; break; }
+		}
+		if (!top && !c.whole) return false;
+		if (top) c.folders.delete(folderOf(top));
+		else {
+			c.whole = false;
+			for (const details of $("rail-library-list").querySelectorAll(":scope > details.lfolder")) if (details !== chain[chain.length - 1]) c.folders.add(folderOf(details));
+		}
+		for (let level = 1; level < chain.length; level++) {
+			const parent = chain[level];
+			const keep = chain[level - 1];
+			for (const child of parent.querySelectorAll(":scope > details.lfolder")) if (child !== keep) c.folders.add(folderOf(child));
+			for (const row of parent.querySelectorAll(":scope > a.item.paper[data-base]")) if (row !== keep) c.papers.add(row.dataset.base);
+		}
+		if (!input.dataset.tickFolder) c.papers.delete(input.dataset.tickPaper);
+		return true;
+	}
+	/** After a tick: a folder whose papers and subfolders are now all
+	 * ticked one by one becomes one folder tick, level by level upwards. */
+	function tickUpwards(input) {
+		const c = state.sel;
+		const folderOf = (details) => details.querySelector(":scope > summary input[data-tick-folder]").dataset.tickFolder;
+		for (let parent = input.closest(input.dataset.tickFolder ? "details.lfolder" : "a.item.paper").parentElement.closest("details.lfolder"); parent; parent = parent.parentElement.closest("details.lfolder")) {
+			const folders = [...parent.querySelectorAll(":scope > details.lfolder")].map(folderOf);
+			const papers = [...parent.querySelectorAll(":scope > a.item.paper[data-base]")].map((row) => row.dataset.base);
+			if (!folders.length && !papers.length) return;
+			if (!folders.every((path) => c.folders.has(path)) || !papers.every((base) => c.papers.has(base))) return;
+			for (const path of folders) c.folders.delete(path);
+			for (const base of papers) c.papers.delete(base);
+			c.folders.add(folderOf(parent));
 		}
 	}
 	/** Background indexing in the rail: "indexing 34/87" with a thin bar
@@ -4393,6 +4530,7 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		const input = event.target.closest("input.tick");
 		if (!input) return;
 		const c = state.sel;
+		if (!input.checked && untickInside(input)) { syncLibraryTicks(); return; }
 		if (input.dataset.tickFolder) {
 			const path = input.dataset.tickFolder;
 			if (input.checked) {
@@ -4402,6 +4540,7 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 			} else c.folders.delete(path);
 		} else if (input.checked) c.papers.add(input.dataset.tickPaper);
 		else c.papers.delete(input.dataset.tickPaper);
+		if (input.checked) tickUpwards(input);
 		syncLibraryTicks();
 	});
 	/* ---------------- the selection's menu ---------------- */
@@ -4445,6 +4584,8 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 			"<hr>",
 			item("notes", ICON_NOTE_DOC, "Open notes editor", `Your notes on ${these}`),
 			item("notebook", ICON_NB, "Open notebook", `A marimo notebook on ${these}`),
+			"<hr>",
+			item("bibtex", ICON_BIBTEX, "BibTeX for LaTeX", `Citation entries of ${these} for LaTeX / Overleaf, from the DOI registry`),
 		].join("");
 	}
 	function openSelMenu() {
@@ -4489,7 +4630,51 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		if (act === "chat") selChat(false);
 		else if (act === "report") selChat(true);
 		else if (act === "notes" || act === "notebook") selOpen(act);
+		else if (act === "bibtex") selBibtex();
 	});
+	const ICON_BIBTEX = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4C7 4 7 5 7 7v2c0 1.5-1 2.5-2.5 3C6 12.5 7 13.5 7 15v2c0 2 0 3 2 3M15 4c2 0 2 1 2 3v2c0 1.5 1 2.5 2.5 3-1.5.5-2.5 1.5-2.5 3v2c0 2 0 3-2 3"/></svg>';
+	/** "BibTeX for LaTeX": the selected papers' entries (from the DOI
+	 * registry, else the library record) in a window with their keys, to
+	 * copy or to download as references.bib. */
+	async function selBibtex() {
+		const pick = selScope();
+		if (!pick.count) return;
+		if (isDemo()) return installBox("BibTeX for LaTeX", "The BibTeX export asks the DOI registry from your computer: install pi-literature-review to use it.");
+		let box = document.getElementById("bibbox");
+		if (!box) { box = document.createElement("dialog"); box.id = "bibbox"; box.className = "modal bibbox"; document.body.appendChild(box); }
+		const head = (n) => `<h3 class="wtitle">${ICON_BIBTEX}BibTeX · ${n} ${n === 1 ? "paper" : "papers"}</h3>`;
+		box.innerHTML = `${head(pick.count)}<div class="biblist"><div class="bibwait">Asking the DOI registry ...</div></div><div class="modal-actions"><button type="button" data-bib="close">Close</button></div>`;
+		box.onclick = (event) => { if (event.target.closest("[data-bib=close]")) box.close(); };
+		box.showModal();
+		let reply;
+		try { reply = await post(BASE + "/api/bibtex", { bases: pick.bases }); } catch (error) {
+			box.querySelector(".biblist").innerHTML = `<div class="bibwait">${esc(error.message)}</div>`;
+			return;
+		}
+		if (!box.open) return;
+		const row = (entry) => {
+			const copies = entry.bases.length > 1 ? ` (${entry.bases.length} PDFs, same DOI)` : "";
+			const tip = entry.from === "record" ? `${entry.bases[0]}: ${entry.doi ? "the DOI registry did not answer" : "no DOI"} -- built from the library's own details (no journal, volume or pages)` : `${entry.title} · doi:${entry.doi}${copies}`;
+			return `<div class="bibrow${entry.from === "record" ? " warn" : ""}" title="${esc(tip)}"><code>${esc(entry.key)}</code><span>${esc(entry.title)}${entry.from === "record" ? (entry.doi ? " · no registry answer" : " · no DOI") : esc(copies)}</span></div>`;
+		};
+		box.innerHTML = `${head(reply.entries.length)}<div class="biblist">${reply.entries.map(row).join("")}</div><div class="modal-actions"><button type="button" class="primary" data-bib="download">Download references.bib</button><button type="button" data-bib="copy">Copy</button><button type="button" data-bib="close">Close</button></div>`;
+		box.onclick = async (event) => {
+			const button = event.target.closest("[data-bib]");
+			if (!button) return;
+			if (button.dataset.bib === "close") { box.close(); return; }
+			if (button.dataset.bib === "copy") {
+				try { await navigator.clipboard.writeText(reply.text); toast("BibTeX copied"); } catch (error) { toast(error.message); }
+				return;
+			}
+			const link = document.createElement("a");
+			link.href = URL.createObjectURL(new Blob([reply.text], { type: "application/x-bibtex" }));
+			link.download = "references.bib";
+			document.body.appendChild(link);
+			link.click();
+			link.remove();
+			setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+		};
+	}
 	/** The selection as chat sources (a copy: later ticks do not change them). */
 	const selAsChat = () => ({ ...freshChat(), folders: new Set(state.sel.folders), papers: new Set(state.sel.papers) });
 	/** "AI paper chat" / "AI paper report": a new library chat over the selection.
@@ -5223,7 +5408,6 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		const nbTools = data.notebookTools || {};
 		$("row-nb-sandbox").hidden = nbTools.platform !== "linux";
 		$("set-nb-sandbox").checked = data.notebookSandbox !== false;
-		$("set-nb-cells").checked = data.notebookCellsLast !== false;
 		$("set-notebook-thinking").value = data.notebookThinking || "low";
 		$("set-nb-sandbox").disabled = !nbTools.sandbox;
 		$("row-nb-sandbox").title = nbTools.sandbox ? "" : "bubblewrap is not installed or not allowed on this system";
@@ -5561,7 +5745,6 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 				...($("set-browser-model").hidden ? {} : { browserModel: $("set-browser-model").value }),
 				notebookModel: $("set-notebook-model").value,
 				notebookSandbox: $("set-nb-sandbox").checked,
-				notebookCellsLast: $("set-nb-cells").checked,
 				notebookThinking: $("set-notebook-thinking").value,
 				llm: {
 					api: $("set-api").value, baseUrl: $("set-base-url").value,

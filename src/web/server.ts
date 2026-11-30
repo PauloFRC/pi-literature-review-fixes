@@ -55,6 +55,7 @@ import { chatPool, ensureLibrary, runChatReport, runReport, runRound, type Answe
 import { ensureIndexed, libraryFiles, type LibraryMatch, type LibraryPaper, matchLibrary, type PaperIndex, realCorpusDeps } from "../corpus.ts";
 import { inboxDir, pdfBase } from "../library.ts";
 import { findMovedFolder, knownPdfPaths, moveFolderRecords } from "../folderfix.ts";
+import { bibtexFor, registryFetcher } from "../bibtex.ts";
 import { checkEmbedModel, type DoctorState, pullEmbedModel } from "../doctor.ts";
 import { renderDigest, renderReportDigest } from "../digest.ts";
 import { fetchAuthorMetrics, fetchJournalScores } from "../enrich.ts";
@@ -135,14 +136,14 @@ import { applyCardFilters, cardRows, describeCardFilters, hasCardFilters, parseC
 import { revealFolder } from "./open.ts";
 import { checkTools, MarimoManager, openTerminal, uvPython } from "./marimo.ts";
 import { modelsList, relayChat, relayModelNames, sendRelayError, type NotebookTarget } from "./nbrelay.ts";
-import { afterReply, type ContextState, firstQuestion, freshState, messageChars, serverWindow, trimForContext } from "./nbcontext.ts";
+import { afterReply, answerRoom, type ContextState, contextParts, firstQuestion, freshState, messageChars, serverWindow, trimForContext } from "./nbcontext.ts";
 import { notebookBases, deleteNotebookFolder, listNotebookEntries, notebookFolderByDir, AGENTS_FILE, METHODS_FILE, PROGRESS_FILE, progressTemplate, AGENTS_PARTS, type AgentsPart, agentsMarkdown, chosenPackages, collectionAgentsMarkdown, collectionHeadMarkdown, collectionMethodsText, collectionStem, ensureNotebookDir, findNotebookDir, headMarkdown, type HeadSection, isNotebookName, listNotebooks, methodsSystemText, nextNotebookName, notebookFolderBase, notebookFolderBases, notebooksIn, notebookStem, type NotebookPaper, PACKAGE_CHOICES, readLlmContext, setupNames, starterNotebookOf, withHeadMarkdown, writeLlmContext, type HeadFacts } from "../notebook.ts";
 import { CHATS_PART, collectionFolderName, ensurePaperDir, findPaperDir, folderCollectionName, paperDirs, NOTES_PART, REPORTS_PART, setWorkHome, storePlaces, workHome, writePaperText } from "../store.ts";
 import { moveWorkFolders } from "../layout.ts";
 import { migrateStore } from "../migrate.ts";
 import { collectionForPapers, libraryWorkFolder, reportPathIn as newReportPath } from "../workfolder.ts";
 import { type PaperOutline, paperOutline } from "../outline.ts";
-import { notebookCellsLast, notebookModel, notebookSandbox, notebookThinking } from "../config.ts";
+import { notebookModel, notebookSandbox, notebookThinking } from "../config.ts";
 import { intakeFromForm, QUERY_BLOCK_MAX, QUERY_BLOCK_MIN, type SearchForm } from "./intake.ts";
 import { JobBusyError, type JobInfo, JobRunner } from "./jobs.ts";
 import { openSse, type SseConnection } from "./sse.ts";
@@ -1541,16 +1542,17 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 	};
 	/** The Coding Notebook LLM: name, local or not, whether a local server
 	 * answers (null = online or not probeable), own choice or the LLM. */
-	const notebookLlmStatus = async (): Promise<{ model: string | null; local?: boolean; reachable?: boolean | null; own?: boolean; error: string | null }> => {
-		if (!provider.notebookTarget) return { model: null, error: "this interface has no notebook model" };
+	const notebookLlmStatus = async (): Promise<{ model: string | null; local?: boolean; reachable?: boolean | null; own?: boolean; thinking: ThinkingSetting; error: string | null }> => {
+		const thinking = notebookThinking();
+		if (!provider.notebookTarget) return { model: null, thinking, error: "this interface has no notebook model" };
 		let target;
 		try {
 			target = await provider.notebookTarget();
 		} catch (error) {
-			return { model: null, error: errorMessage(error) };
+			return { model: null, thinking, error: errorMessage(error) };
 		}
 		const reachable = target.kind === "openai" && target.local ? await deps.probe(target.v1, AbortSignal.timeout(1500)) : null;
-		return { model: target.label, local: target.local, reachable, own: Boolean(notebookModel()), error: null };
+		return { model: target.label, local: target.local, reachable, own: Boolean(notebookModel()), thinking, error: null };
 	};
 
 	/** The three model rows of the Settings: what runs each role, where,
@@ -1986,7 +1988,14 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 		const states = key ? contextStates.get(key) : undefined;
 		if (!states?.size) return null;
 		const newest = [...states.values()].sort((a, b) => b.at - a.at)[0];
-		return { used: newest.used, window: newest.window, trimmed: newest.stage > 0, stage: newest.stage, cut: newest.cut };
+		// The parts in tokens: shares of the server's count when it sent one.
+		let parts: Record<string, number> | null = null;
+		if (newest.parts) {
+			const chars = Object.values(newest.parts).reduce((sum, value) => sum + value, 0);
+			const perChar = newest.used && chars ? newest.used / chars : 1 / newest.charsPerToken;
+			parts = Object.fromEntries(Object.entries(newest.parts).map(([name, value]) => [name, Math.round(value * perChar)]));
+		}
+		return { used: newest.used, window: newest.window, trimmed: newest.stage > 0, stage: newest.stage, cut: newest.cut, cached: newest.cached ?? null, parts, room: newest.window ? answerRoom(newest.window) : null };
 	};
 	const agentsParts = (value: unknown): AgentsPart[] => (Array.isArray(value) ? value.filter((part): part is AgentsPart => (AGENTS_PARTS as readonly string[]).includes(part as string)) : []);
 	/** AGENTS.md of a subject (a paper's or a collection's). */
@@ -2043,22 +2052,26 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 				let chat = "";
 				let sentChars = 0;
 				let estimate = 0;
+				// marimo's tools travel with every request (shapeRequest keeps them).
+				const toolsChars = target.kind === "openai" && Array.isArray(body.tools) ? JSON.stringify(body.tools).length : 0;
 				const prepare = (messages: Array<Record<string, unknown>>) => {
 					chat = firstQuestion(messages);
 					const before = states.get(chat);
-					const result = trimForContext(messages, before ? { ...before, window } : freshState(chat, window));
-					states.set(chat, { ...result.state, used: before?.used ?? null, at: Date.now() });
+					const result = trimForContext(messages, before ? { ...before, window } : freshState(chat, window), toolsChars);
+					const parts = contextParts(result.messages, extra ? extra.length + 2 : 0, toolsChars);
+					// Shown at once as an estimate; the server's count replaces it after the answer.
+					states.set(chat, { ...result.state, used: result.estimate, cached: null, parts, at: Date.now() });
 					while (states.size > 20) states.delete(states.keys().next().value!);
-					sentChars = messageChars(result.messages);
+					sentChars = messageChars(result.messages) + toolsChars;
 					estimate = result.estimate;
 					if (result.overflow) return { messages: result.messages, error: `This chat no longer fits into the model's context (${window} tokens), even shortened. Start a new chat in marimo.` };
 					return { messages: result.messages };
 				};
-				const onReply = (reply: { promptTokens: number | null; finish: string | null }) => {
+				const onReply = (reply: { promptTokens: number | null; finish: string | null; counts: { cachedTokens: number | null } }) => {
 					const state = states.get(chat);
-					if (state) states.set(chat, { ...afterReply(state, sentChars, reply.promptTokens, reply.finish, estimate), at: Date.now() });
+					if (state) states.set(chat, { ...afterReply(state, sentChars, reply.promptTokens, reply.finish, estimate, reply.counts.cachedTokens), at: Date.now() });
 				};
-				return relayChat(body, target, res, abort.signal, { extra, thinking: notebookThinking(), cellsLast: notebookCellsLast(), prepare, onReply });
+				return relayChat(body, target, res, abort.signal, { extra, thinking: notebookThinking(), prepare, onReply });
 			}
 			return sendRelayError(res, 404, "not supported by the notebook relay");
 		}
@@ -2246,6 +2259,17 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 			const body = { author: facts, employments, orcidVia, orcidError, checked: new Date().toISOString() };
 			if (!orcidError) authorCache.set(id, { at: Date.now(), body });
 			return json(res, 200, body);
+		}
+		// BibTeX of library papers for LaTeX / Overleaf (bibtex.ts): fields
+		// from the DOI registry, the library record when there is none.
+		if (route === "POST /api/bibtex") {
+			if (options.demo) throw new HttpError(409, "the BibTeX export runs in the installed version");
+			const body = (await readBody(req)) as Record<string, unknown>;
+			const wanted = Array.isArray(body.bases) ? body.bases.filter((entry): entry is string => typeof entry === "string") : [];
+			const byBase = new Map(listLibrary(root, cwd, deps.matchLibrary(root)).papers.map((paper) => [paper.base, paper]));
+			const papers = wanted.map((base) => byBase.get(base)).filter((paper): paper is NonNullable<typeof paper> => Boolean(paper));
+			if (!papers.length) throw new HttpError(400, "no library papers given");
+			return json(res, 200, await bibtexFor(papers.map((paper) => ({ base: paper.base, title: paper.title, authors: paper.authors, year: paper.year, doi: paper.doi ?? "", arxiv_id: paper.arxiv_id ?? "" })), registryFetcher(root)));
 		}
 		if (route === "GET /api/paper") {
 			const base = url.searchParams.get("base") ?? "";
@@ -3177,7 +3201,6 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 				if (!(THINKING_SETTINGS as readonly string[]).includes(body.notebookThinking)) throw new HttpError(400, `notebookThinking must be one of ${THINKING_SETTINGS.join(", ")}`);
 				patch.notebookThinking = body.notebookThinking === "low" ? undefined : body.notebookThinking as ThinkingSetting;
 			}
-			if (typeof body.notebookCellsLast === "boolean") patch.notebookCellsLast = body.notebookCellsLast ? undefined : false;
 			if (typeof body.generateThinking === "string") {
 				if (!(THINKING_SETTINGS as readonly string[]).includes(body.generateThinking)) throw new HttpError(400, `generateThinking must be one of ${THINKING_SETTINGS.join(", ")}`);
 				patch.generateThinking = body.generateThinking as ThinkingSetting;

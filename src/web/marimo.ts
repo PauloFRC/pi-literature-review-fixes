@@ -8,7 +8,7 @@
  * reloads the file when a terminal agent changes it (--watch).
  *
  * The chat inside marimo is configured per process (its own
- * XDG_CONFIG_HOME): Manual mode, our relay as the OpenAI-compatible
+ * XDG_CONFIG_HOME): Ask mode (read-only tools), our relay as the OpenAI-compatible
  * address, the relay key as API key.
  */
 

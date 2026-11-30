@@ -9,14 +9,14 @@
  * FAIL with what was seen:
  *  1. `marimo edit` still takes every flag marimoArgs passes;
  *  2. marimo reads our marimo.toml (relay address, model names, rules);
- *  3. the chat's system prompt still ends with the cells in
- *     <code_from_other_cells> exactly once (the relay's "cells last" and
- *     the trimming rely on it), with our rules in it;
- *  4. the chat endpoint still passes the cells into that prompt;
+ *  3. the chat's system prompt (Ask mode) carries our rules and says the
+ *     cells come as JSON updates in the user messages;
+ *  4. those updates are still text parts that start with the prefix the
+ *     trimming looks for (CONTEXT_UPDATE) and hold cellIds + cells;
  *  5. `marimo check` exists (AGENTS.md tells agents to run it).
- * Exit code 1 when a check fails. A failed check 3 does no harm at run
- * time (the relay then leaves the request as marimo sent it), but the
- * notebook loses the cache benefit.
+ * Exit code 1 when a check fails. A failed check 4 does no harm at run
+ * time (the trimming then leaves turns out without folding their cells
+ * into the first question), but a long chat may lose cells.
  */
 
 import { execFileSync } from "node:child_process";
@@ -25,6 +25,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MARIMO_VERSION, marimoConfig } from "../notebook.ts";
 import { MARIMO_AI_EXTRA, marimoArgs } from "./marimo.ts";
+import { CONTEXT_UPDATE } from "./nbcontext.ts";
 
 const version = process.argv[2] ?? MARIMO_VERSION;
 const results: Array<{ name: string; ok: boolean; detail: string }> = [];
@@ -59,34 +60,44 @@ try {
 		check("config read", false, String(error).slice(0, 300));
 	}
 
-	// 3 + 4. The chat prompt and the endpoint that builds it.
+	// 3 + 4. The chat prompt and the cell updates in the user messages.
 	const python = `
 import inspect, json
 out = {}
 from marimo._server.ai import prompts
 try:
-    out["prompt"] = prompts.get_chat_system_prompt(custom_rules="PROBE-RULES", include_other_code="x = 1", mode="manual", session_id="probe")
+    out["prompt"] = prompts.get_chat_system_prompt(custom_rules="PROBE-RULES", mode="ask")
 except Exception as error:
     out["error"] = repr(error)
     out["signature"] = str(inspect.signature(prompts.get_chat_system_prompt))
 try:
-    import marimo._server.api.endpoints.ai as endpoint
-    out["endpoint"] = inspect.getsource(endpoint).count("include_other_code")
+    from marimo._ai import _pydantic_ai_utils as utils
+    part = utils._expand_marimo_context_part({"type": "data-marimo-notebook", "data": {"cellIds": ["a"], "cells": [{"id": "a", "code": "x = 1"}], "sessionId": "s"}})
+    out["update"] = part.get("text") if isinstance(part, dict) else None
 except Exception as error:
-    out["endpoint_error"] = repr(error)
+    out["update_error"] = repr(error)
 print(json.dumps(out))
 `;
 	try {
-		const out = JSON.parse(uvx(["python", "-c", python]).trim().split("\n").pop() ?? "{}") as { prompt?: string; error?: string; signature?: string; endpoint?: number; endpoint_error?: string };
+		const out = JSON.parse(uvx(["python", "-c", python]).trim().split("\n").pop() ?? "{}") as { prompt?: string; error?: string; signature?: string; update?: string | null; update_error?: string };
 		if (out.prompt) {
-			const tags = out.prompt.match(/<code_from_other_cells>/g)?.length ?? 0;
-			const atEnd = out.prompt.trimEnd().endsWith("<code_from_other_cells>\nx = 1\n</code_from_other_cells>");
-			check("cells in the system prompt", tags === 1 && atEnd, `tag found ${tags} time(s)${atEnd ? ", at the end" : ", NOT at the end"}`);
-			check("rules in the system prompt", out.prompt.includes("PROBE-RULES"), out.prompt.includes("PROBE-RULES") ? "present" : "missing");
-		} else check("cells in the system prompt", false, `get_chat_system_prompt failed: ${out.error} ${out.signature ?? ""}`);
-		check("chat endpoint passes the cells", (out.endpoint ?? 0) > 0, out.endpoint_error ?? `${out.endpoint ?? 0} use(s) of include_other_code`);
+			const rules = out.prompt.includes("PROBE-RULES");
+			const updates = out.prompt.includes("JSON updates in user messages");
+			check("system prompt", rules && updates, `${rules ? "rules present" : "rules MISSING"}, ${updates ? "cells as updates in the user messages" : "no word of cell updates"}`);
+		} else check("system prompt", false, `get_chat_system_prompt failed: ${out.error} ${out.signature ?? ""}`);
+		let ok = false;
+		let detail = out.update_error ?? "no text part";
+		if (typeof out.update === "string") {
+			detail = `text part does not start with ${JSON.stringify(CONTEXT_UPDATE)}`;
+			if (out.update.startsWith(CONTEXT_UPDATE)) {
+				const data = JSON.parse(out.update.slice(CONTEXT_UPDATE.length)) as { cellIds?: unknown; cells?: unknown };
+				ok = Array.isArray(data.cellIds) && Array.isArray(data.cells);
+				detail = ok ? "text part with cellIds + cells" : "JSON without cellIds/cells";
+			}
+		}
+		check("cell updates in user messages", ok, detail);
 	} catch (error) {
-		check("cells in the system prompt", false, String(error).slice(0, 300));
+		check("system prompt", false, String(error).slice(0, 300));
 	}
 
 	// 5. marimo check.

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import {
 	agentsMarkdown, chosenPackages, deleteNotebookFolder, ensureNotebookDir, notebookFolderBases, listNotebookEntries, notebookFolderByDir, findNotebookDir, HEAD_MARK, headMarkdown, isNotebookName, listNotebooks, marimoConfig,
 	methodsSystemText, nextNotebookName, progressTemplate, withHeadCell, notebookBases, notebookFolderBase, notebookStem, readLlmContext, setupNames, starterNotebook, writeLlmContext,
+	RECIPE_RULE,
 } from "./notebook.ts";
 
 const store = mkdtempSync(join(tmpdir(), "plr-nb-"));
@@ -99,9 +100,11 @@ try {
 	assert.match(agentsMarkdown({ paper, notebook: "x.py", sections: [], note: null, parts: ["rules"] }), /2\. Read the paper's PDF once\./);
 	assert.match(progressTemplate("vos_2019.py"), /^# PROGRESS\n\nNotebook: vos_2019\.py\n[\s\S]*## Next step\nHow to work, step 2\n$/);
 
-	// marimo's configuration: Manual mode, our relay, the picker, the rule.
+	// marimo's configuration: Ask mode, our relay, the picker, the rule.
 	const config = marimoConfig({ relay: "http://127.0.0.1:9/nb-llm/k/v1", key: "k", models: ["qwen", "qwen (thinking)"], setupNames: setupNames(chosenPackages(["numpy"])) });
-	assert.match(config, /^\[ai\]\nmode = "manual"\nrules = "The notebook's setup cell already imports mo, np\./);
+	assert.match(config, /^\[ai\]\nmode = "ask"\nrules = "The notebook's setup cell already imports mo, np\./);
+	assert.ok(config.includes("Build the notebook as a recipe"), "the recipe rule reaches marimo's chat");
+	assert.ok(briefing.includes(`- ${RECIPE_RULE}`), "and terminal agents");
 	assert.match(config, /chat_model = "openai_compatible\/qwen"/);
 	assert.match(config, /custom_models = \["openai_compatible\/qwen", "openai_compatible\/qwen \(thinking\)"\]/);
 	assert.match(config, /base_url = "http:\/\/127\.0\.0\.1:9\/nb-llm\/k\/v1"\napi_key = "k"/);

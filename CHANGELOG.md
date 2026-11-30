@@ -8,6 +8,11 @@ All notable changes to this package are listed here. The format follows
 
 ### Added
 
+- Library: "BibTeX for LaTeX" in the selection menu writes
+  references.bib for the selected papers (download or copy), e.g. for
+  Overleaf. Fields come from the DOI registry; keys in the Google Scholar
+  form (balde2022low); papers without a DOI get an entry from the
+  library's own record.
 - Notebook: the relay stops an answer that loops. When the model
   repeats one line 40 times, the answer ends with a note in marimo's
   chat instead of running on until the length limit.
@@ -18,12 +23,26 @@ All notable changes to this package are listed here. The format follows
 - Notebook: the context line in the notebook head ("31k / 64k") after
   the first chat message. A chat that outgrows the model's context is
   shortened in stages (old code blocks, then old answers, then the
-  oldest turns); the first question and the last three turns always
-  stay. Nothing is shortened when the context size is unknown.
-- Notebook: the relay puts the notebook's cells at the end of each chat
-  message, so a local model server reuses the rest from its cache
-  (seconds instead of minutes after a changed cell). Settings switch
-  "Notebook cells last".
+  oldest turns, then old tool results, also inside a long agent run);
+  the first question and the last three questions always stay. Nothing is shortened when the context size is unknown.
+- Notebook: marimo 0.26. Its chat (now "Ask" mode) sends the cells as
+  updates inside the questions, so a local model server reuses the
+  earlier conversation from its cache (seconds instead of minutes after
+  a changed cell), and may call marimo's read-only tools. When the
+  oldest turns are left out of a long chat, their cell updates are kept.
+  Models without an OpenAI-compatible API answer in text, without tools.
+- Notebook: marimo's chat and terminal agents (AGENTS.md) are asked to
+  build the notebook as a recipe: a Markdown cell per method step with
+  section, page and the values to set, short code cells, and a visible
+  result, with a plot or map for spatial results.
+- Notebook head: the notebook's model by name with its thinking level;
+  a click sets the level (off / low / medium / high) or opens the
+  Settings. marimo's model list holds one "LLM" entry. The context
+  button stands apart and opens what the last request was made of
+  (marimo's instructions, method sections, tools, cells, conversation,
+  room for the answer, free, from cache).
+- Sidebar: the model lines at the bottom are headed "Main models · paper
+  chat, reports".
 - Notebook: `methods.md` in the notebook folder holds the ticked method
   sections; AGENTS.md (now on by default) names it and gives terminal
   agents numbered steps and a `PROGRESS.md` to keep.
@@ -137,11 +156,30 @@ All notable changes to this package are listed here. The format follows
 
 ### Changed
 
+- Library ticks: papers and subfolders of a ticked folder are no longer
+  locked (grey); unticking one keeps the rest ticked, and ticking all
+  of a folder's papers one by one ticks the folder.
 - Notebook setup window: only the packages are visible; method
   sections, thinking, sandbox and AGENTS.md sit under "More options"
   with "recommended" marks. The proposed method sections leave out
   abstract, validation, uncertainty, in situ data and study area, stop
   at the results heading, and fill gaps between ticked siblings.
+  "More options" is grouped into notebook settings, marimo AI chat and
+  terminal AI use. Method sections show estimated tokens instead of
+  words, in total with the share of the model's context. AGENTS.md
+  leaves out your note unless you tick it.
+- Notes: the buttons beside selected text form two groups, Writing
+  (spelling, wording) and Content (content check, chat). The chat button
+  puts the text as a quote card above the paper chat's box; a long text
+  pasted into that box becomes such a card too.
+- Library: the row bar has the paper info button again. Its report
+  button opens the paper's newest report when there is one, and a
+  report that finishes while another view is open is announced.
+- The sidebar folds away with the handle on its border and comes back
+  by a tab at the left screen edge; kept per browser.
+- Switching views no longer blanks the screen at once: the loading mark
+  shows only after a short wait, and the library opens faster (its file
+  list is cached).
 - Notes editor: Enter puts the next paragraph directly on the next line
   (no empty line between paragraphs); the HTML export matches.
 - Notes editor: Ctrl+B and Ctrl+I always reach the editor (Firefox
@@ -181,6 +219,11 @@ All notable changes to this package are listed here. The format follows
   and its papers lost their records. The library now finds it again
   next to its old place and carries the records along; a folder not
   found stays listed with a button to point at its new place.
+- Back from the notes to the chat opened the paper's older chat when the
+  newest one was a report chat; a chat over exactly this paper counts
+  now.
+- New notebook window: the AGENTS.md preview no longer runs past the
+  window's edge.
 - Browser: a new chat over several selected papers showed the title of
   the PDF that was open before (and its handle at the right edge); a
   new conversation now forgets the hidden PDF.

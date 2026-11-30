@@ -566,6 +566,14 @@ dialog.modal .regen:disabled { opacity: 0.5; cursor: default; }
 .chat.resultsview .thread { padding-bottom: 1.2rem; }
 /* The window over the list (download, contact email, keyword blocks). */
 dialog.modal { width: min(32rem, 92vw); padding: 1.1rem 1.3rem 1rem; }
+dialog.modal.bibbox { width: min(40rem, 94vw); }
+dialog.bibbox .biblist { max-height: 55vh; overflow: auto; border: 1px solid var(--line); border-radius: 6px; margin: 0.3rem 0 0.6rem; }
+dialog.bibbox .bibrow { display: flex; gap: 0.7rem; padding: 0.25rem 0.55rem; font-size: 0.82rem; border-bottom: 1px solid #f0f0ec; }
+dialog.bibbox .bibrow:last-child { border-bottom: 0; }
+dialog.bibbox .bibrow code { flex: none; min-width: 11rem; font-size: 0.8rem; user-select: all; }
+dialog.bibbox .bibrow span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #444; }
+dialog.bibbox .bibrow.warn code, dialog.bibbox .bibrow.warn span { color: #b7791f; }
+dialog.bibbox .bibwait { padding: 0.6rem; font-size: 0.85rem; color: var(--muted); }
 dialog.modal p { margin: 0 0 0.5rem; }
 dialog.modal .hint { color: var(--muted); font-size: 0.8rem; }
 dialog.modal label.check { display: flex; align-items: center; gap: 0.4rem; font-size: 0.82rem; margin-top: 0.5rem; }
@@ -607,7 +615,8 @@ dialog.modal .chip { border: 1px solid var(--line); background: #fff; border-rad
 .rail-list .tickhit:has(input:disabled) { cursor: default; }
 .rail-list a.item.paper, .rail-list details.lfolder > summary { cursor: default; }
 .rail-list a.item.paper > span, .rail-list details.lfolder > summary .lname, .rail-list details.lfolder > summary > svg { cursor: pointer; }
-.rail-list input.tick:disabled:checked { background-color: #9a9a94; border-color: #9a9a94; }
+/* A paper or subfolder inside a ticked folder is ticked through the folder:
+   locked, but drawn like any tick (grey read as blocked). */
 .rail-list input.tick:hover:not(:disabled) { border-color: #6b6b66; }
 .rail-list details.lfolder > summary { font-weight: 400; }
 .rail-list details.lfolder > summary:has(> .tickhit > input.tick:checked:not(:disabled)) .lname { font-weight: 600; }
@@ -1019,7 +1028,12 @@ dialog.notes-proof { width: min(40rem, 94vw); }
 .nbpane .viewbar button.icon, .viewbar button.termbtn { display: inline-flex; align-items: center; justify-content: center; flex: none; border: 0; background: transparent; color: #3d3d3d; padding: 0.25rem; border-radius: 6px; cursor: pointer; }
 .nbpane .viewbar button.icon svg, .viewbar button.termbtn svg { width: 1.1rem; height: 1.1rem; }
 .nbpane .viewbar button.icon:hover, .viewbar button.termbtn:hover { background: #ecece6; color: var(--ink); }
-.nbpane .nbfile { flex: none; max-width: 11rem; font: inherit; font-size: 0.8rem; padding: 0.15rem 0.3rem; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.nbpane .viewbar { gap: 0.45rem; }
+/* The paper's title gives way first; a narrow column shows the model as its dot only (name in the tooltip). */
+.nbpane .viewbar .viewlabel { flex-shrink: 100; }
+.nbpane { container-type: inline-size; }
+@container (max-width: 40rem) { .nbpane .nbllm .nbllmname, .nbpane .nbllm .nbllmthink, .nbpane .nbctxbtn .ctxbar { display: none; } }
+.nbpane .nbfile { flex: 0 1 auto; min-width: 4.5rem; max-width: 11rem; font: inherit; font-size: 0.8rem; padding: 0.15rem 0.3rem; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
 .nbpane .nbsafe { flex: none; font-size: 0.72rem; color: var(--amber); border: 1px solid var(--amber); border-radius: 4px; padding: 0 0.3rem; }
 .nbbody { position: relative; flex: 1 1 auto; min-height: 0; }
 .nbframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
@@ -1079,10 +1093,41 @@ dialog.nbsetup input[type="checkbox"] { width: auto; flex: none; margin: 0; padd
 /* Notebook head: the dot of the model behind marimo's "LLM" entries. */
 .nbllm { display: inline-flex; align-items: center; gap: 0; border: 0; background: none; padding: 0.2rem 0.35rem; margin-left: 0.2rem; font: inherit; font-size: 0.78rem; color: var(--muted); cursor: pointer; border-radius: 6px; flex: none; }
 .nbllm:hover { background: #f0f0ec; color: var(--ink); }
-.nbllm .nbctx { margin-left: 0.4rem; font-variant-numeric: tabular-nums; }
-.nbllm .nbctx.near { color: var(--amber); }
-.nbllm .nbctx.cut { color: var(--red); }
-.nbllm .nbctx[hidden] { display: none; }
+/* The notebook model (name, thinking menu) and the context button. */
+.nbpane .nbllm { flex: 0 1 auto; min-width: 2.5rem; overflow: hidden; }
+.nbllm .dot { margin-right: 0.35rem; flex: none; }
+#status .statushead { display: block; font-size: 0.68rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin-bottom: 0.15rem; }
+.nbllm .nbllmname { min-width: 0; max-width: 10rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.nbllm .nbllmthink { margin-left: 0.35rem; white-space: nowrap; flex: none; }
+.nbllm .nbllmthink:empty { display: none; }
+.nbllm .caret { width: 0.85rem; height: 0.85rem; margin-left: 0.15rem; flex: none; }
+.nbllm[aria-expanded="true"] { background: #f0f0ec; color: var(--ink); }
+.thinkmenu.nbmenu .mhead { font-size: 0.72rem; color: var(--muted); padding: 0.25rem 0.6rem 0.1rem; }
+.thinkmenu.nbmenu hr { border: 0; border-top: 1px solid var(--line); margin: 0.25rem 0; }
+.nbctxbtn { display: inline-flex; align-items: center; gap: 0.4rem; border: 0; background: none; padding: 0.2rem 0.4rem; font: inherit; font-size: 0.78rem; color: var(--muted); cursor: pointer; border-radius: 6px; flex: none; font-variant-numeric: tabular-nums; }
+.nbctxbtn[hidden] { display: none; }
+.nbctxbtn:hover, .nbctxbtn[aria-expanded="true"] { background: #f0f0ec; color: var(--ink); }
+.nbctxbtn .ctxbar { width: 1.8rem; height: 0.45rem; border-radius: 3px; background: #e6e6e0; overflow: hidden; display: inline-block; }
+.nbctxbtn .ctxbar i { display: block; height: 100%; background: #6b6b66; }
+.nbctxbtn.near { color: var(--amber); }
+.nbctxbtn.near .ctxbar i { background: var(--amber); }
+.nbctxbtn.cut { color: var(--red); }
+.nbctxbtn.cut .ctxbar i { background: var(--red); }
+.nbctxbox { position: absolute; top: 0.5rem; right: 0.6rem; z-index: 5; width: min(22rem, calc(100% - 1.2rem)); background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.14); padding: 0.7rem 0.85rem 0.75rem; font-size: 0.8rem; }
+.nbctxbox[hidden] { display: none; }
+.nbctxbox .chead { display: flex; justify-content: space-between; gap: 1rem; font-weight: 600; margin-bottom: 0.45rem; }
+.nbctxbox .chead span { font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
+.nbctxbox .ctxstack { display: flex; height: 0.7rem; border-radius: 4px; overflow: hidden; background: #f1f1ec; margin-bottom: 0.55rem; }
+.nbctxbox .ctxstack i { display: block; height: 100%; }
+.nbctxbox .crow { display: flex; align-items: center; gap: 0.5rem; padding: 0.12rem 0; }
+.nbctxbox .crow .sw { width: 0.65rem; height: 0.65rem; border-radius: 2px; flex: none; }
+.nbctxbox .crow .sw.free { background: #fff; border: 1px solid #c9c9c2; }
+.nbctxbox .crow .sw.room { background: repeating-linear-gradient(45deg, #e6e6e0 0 2px, #fff 2px 4px); border: 1px solid #c9c9c2; }
+.nbctxbox .crow b { font-weight: 400; flex: 1; }
+.nbctxbox .crow span { font-variant-numeric: tabular-nums; color: #3d3d3d; }
+.nbctxbox .cnote { margin-top: 0.5rem; color: var(--muted); font-size: 0.75rem; line-height: 1.4; }
+.nbctxbox .cnote.warn { color: var(--amber); }
+.nbctxbox .cnote.bad { color: var(--red); }
 
 /* The selection's counter next to "Library" and its menu. */
 .rail #rail-library > summary .selcount { margin-left: auto; display: inline-flex; align-items: center; gap: 0.1rem; padding: 0.02rem 0.35rem 0.02rem 0.5rem; border: 0; border-radius: 10px; background: var(--accent); color: #fff; font-size: 0.72rem; font-weight: 600; line-height: 1.4; cursor: pointer; }

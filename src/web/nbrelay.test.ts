@@ -4,10 +4,10 @@ import assert from "node:assert/strict";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { hiddenPaths, marimoArgs, sandboxArgs, terminalCommand } from "./marimo.ts";
-import { appendSystem, contentText, LOOP_LINE_REPEATS, LoopWatch, mergeSystemMessages, moveCellsLast, THINKING_BUDGET, thinkingLevel, modelsList, NO_THINKING_SUFFIX, relayChat, relayModelNames, shapeRequest, THINKING_SUFFIX, thinkingOf, transcript, type NotebookTarget } from "./nbrelay.ts";
+import { appendSystem, contentText, LOOP_LINE_REPEATS, LoopWatch, mergeSystemMessages, THINKING_BUDGET, thinkingLevel, modelsList, NO_THINKING_SUFFIX, relayChat, type RelayReply, relayModelNames, shapeRequest, THINKING_SUFFIX, thinkingOf, transcript, type NotebookTarget } from "./nbrelay.ts";
 
 // Model names: the thinking switch only for local servers.
-assert.deepEqual(relayModelNames(), ["LLM", "LLM (thinking on)", "LLM (thinking off)"]);
+assert.deepEqual(relayModelNames(), ["LLM"]);
 assert.equal(thinkingOf("LLM (thinking on)"), true);
 assert.equal(thinkingOf("LLM (thinking off)"), false);
 assert.equal(thinkingOf("qwen"), undefined);
@@ -36,27 +36,6 @@ const online = { ...local, local: false };
 assert.deepEqual(Object.keys(shapeRequest({ model: "LLM", messages: [] }, online)).sort(), ["messages", "model"]);
 assert.equal(shapeRequest({ model: "LLM", messages: [] }, { ...online, reasoning: true }).reasoning_effort, "low");
 assert.equal(shapeRequest({ model: "LLM (thinking off)", messages: [] }, { ...online, reasoning: true }).reasoning_effort, undefined);
-// Cells last: out of the system message, in front of the last question.
-const marimoSystem = "Guide\n\n## Additional rules:\nR\n\n<code_from_other_cells>\nx = 1\n</code_from_other_cells>";
-assert.deepEqual(moveCellsLast([{ role: "system", content: marimoSystem }, { role: "user", content: "q1" }, { role: "assistant", content: "a1" }, { role: "user", content: "q2" }]), [
-	{ role: "system", content: "Guide\n\n## Additional rules:\nR" },
-	{ role: "user", content: "q1" },
-	{ role: "assistant", content: "a1" },
-	{ role: "user", content: "<code_from_other_cells>\nx = 1\n</code_from_other_cells>\n\nq2" },
-]);
-assert.deepEqual((moveCellsLast([{ role: "system", content: marimoSystem }, { role: "user", content: [{ type: "text", text: "q" }] }])[1].content as unknown[])[0], { type: "text", text: "<code_from_other_cells>\nx = 1\n</code_from_other_cells>" });
-// Unchanged: no cells, cells twice, a tool result last.
-const noCells = [{ role: "system", content: "Guide" }, { role: "user", content: "q" }];
-assert.equal(moveCellsLast(noCells), noCells);
-const twice = [{ role: "system", content: `${marimoSystem}\n${marimoSystem}` }, { role: "user", content: "q" }];
-assert.equal(moveCellsLast(twice), twice);
-const toolLast = [{ role: "system", content: marimoSystem }, { role: "tool", content: "r" }];
-assert.equal(moveCellsLast(toolLast), toolLast);
-// The method sections go behind the system message, the cells stay last;
-// the switch keeps marimo's order.
-const cellsShaped = shapeRequest({ model: "LLM", messages: [{ role: "system", content: marimoSystem }, { role: "user", content: "q" }] }, local, { extra: "METHODS" });
-assert.deepEqual(cellsShaped.messages, [{ role: "system", content: "Guide\n\n## Additional rules:\nR\n\nMETHODS" }, { role: "user", content: "<code_from_other_cells>\nx = 1\n</code_from_other_cells>\n\nq" }]);
-assert.equal((shapeRequest({ model: "LLM", messages: [{ role: "system", content: marimoSystem }, { role: "user", content: "q" }] }, local, { cellsLast: false }).messages as Array<{ content: string }>)[0].content, marimoSystem);
 // The method sections go behind the merged system message.
 const withMethods = shapeRequest({ model: "LLM", messages: [{ role: "system", content: "A" }, { role: "system", content: "B" }, { role: "user", content: "q" }] }, local, { extra: "METHODS" });
 assert.deepEqual(withMethods.messages, [{ role: "system", content: "A\n\nB\n\nMETHODS" }, { role: "user", content: "q" }]);
@@ -117,6 +96,16 @@ const upstream = createServer((req: IncomingMessage, res) => {
 			}, 1);
 			return;
 		}
+		if ((JSON.parse(body) as { tools?: unknown }).tools) {
+			// Thinking, a tool call in two pieces, llama.cpp's timings.
+			res.writeHead(200, { "content-type": "text/event-stream" });
+			const event = (delta: object, extra: object = {}) => `data: ${JSON.stringify({ choices: [{ index: 0, delta }], ...extra })}\n\n`;
+			res.end(event({ reasoning_content: "Look at " }) + event({ reasoning_content: "the cells." })
+				+ event({ tool_calls: [{ index: 0, id: "t1", function: { name: "get_cell_outputs", arguments: "{\"id\":" } }] })
+				+ event({ tool_calls: [{ index: 0, function: { arguments: "\"a\"}" } }] })
+				+ `data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], timings: { prompt_n: 200, cache_n: 1800, prompt_ms: 1500, predicted_n: 40, predicted_ms: 2000 } })}\n\ndata: [DONE]\n\n`);
+			return;
+		}
 		res.writeHead(200, { "content-type": "text/event-stream" });
 		res.end('data: {"choices":[{"delta":{"content":"Paris"}}]}\n\ndata: [DONE]\n\n');
 	});
@@ -129,8 +118,9 @@ const front = createServer(async (req, res) => {
 	const target: NotebookTarget = req.url === "/text"
 		? { kind: "text", label: "pi/claude", local: false, complete: async (system, turns, thinking) => `${system}|${turns.map((turn) => turn.text).join(",")}|${thinking}` }
 		: { kind: "openai", v1: `http://127.0.0.1:${port}/v1`, headers: { authorization: "Bearer secret" }, model: "m", label: "m", local: true };
-	await relayChat(JSON.parse(body), target, res, AbortSignal.timeout(5000));
+	await relayChat(JSON.parse(body), target, res, AbortSignal.timeout(5000), { onReply: (reply) => replies.push(reply) });
 });
+const replies: RelayReply[] = [];
 await new Promise<void>((resolve) => front.listen(0, "127.0.0.1", resolve));
 try {
 	const url = `http://127.0.0.1:${(front.address() as AddressInfo).port}`;
@@ -148,13 +138,18 @@ try {
 	for (const event of looped.split("\n\n").filter((part) => part.trim())) assert.match(event.trim(), /^data: /);
 	await new Promise((resolve) => setTimeout(resolve, 50));
 	assert.equal(loopAborted, true);
-	// Text bridge: SSE in the OpenAI shape; tool calls refused.
+	// The server's counts reach onReply (llama.cpp timings: read + cached).
+	await (await fetch(`${url}/openai`, { method: "POST", body: JSON.stringify({ model: "LLM", stream: true, tools: [{ type: "function" }], messages: [{ role: "user", content: "q" }] }) })).text();
+	const counted = replies.at(-1)!;
+	assert.deepEqual([counted.finish, counted.counts.promptTokens, counted.counts.cachedTokens, counted.counts.outputTokens], ["tool_calls", 2000, 1800, 40]);
+	// Text bridge: SSE in the OpenAI shape; marimo's tools left out.
 	const text = await (await fetch(`${url}/text`, { method: "POST", body: JSON.stringify({ stream: true, messages: [{ role: "system", content: "S" }, { role: "user", content: "hi" }] }) })).text();
 	assert.match(text, /"content":"S\|hi\|low"/);
 	assert.match(text, /data: \[DONE\]/);
 	const plain = await (await fetch(`${url}/text`, { method: "POST", body: JSON.stringify({ messages: [{ role: "user", content: "hi" }] }) })).json() as { choices: Array<{ message: { content: string } }> };
 	assert.equal(plain.choices[0].message.content, "|hi|low");
-	assert.equal((await fetch(`${url}/text`, { method: "POST", body: JSON.stringify({ tools: [{ type: "function" }], messages: [] }) })).status, 400);
+	const withTools = await fetch(`${url}/text`, { method: "POST", body: JSON.stringify({ tools: [{ type: "function" }], tool_choice: "auto", messages: [{ role: "user", content: "hi" }] }) });
+	assert.equal(withTools.status, 200);
 } finally {
 	front.close();
 	upstream.close();
