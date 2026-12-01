@@ -41,6 +41,8 @@ try {
 	assert.ok(!source.includes("\u0000"));
 	assert.ok(!source.includes("Shoreline detection"));
 	assert.match(source, /\\\$x\\\$ \\\*y\\\*/);
+	// A backslash in the text is escaped itself and cannot undo the escape of "<".
+	assert.ok(starterNotebook({ ...paper, title: "a \\<b>c" }, [], "").includes("# a \\\\\\<b\\>c"));
 	assert.match(starterNotebook(paper, [], ""), /requires-python = ">=3\.12"/);
 	writeFileSync(join(folder, "vos_2019.py"), source);
 	writeFileSync(join(folder, "helper.py"), "print('not a notebook')\n");

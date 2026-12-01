@@ -6,7 +6,7 @@
  */
 
 import assert from "node:assert/strict";
-import { bibtexFor, type BibPaper, parseBibtex, protectTitle, scholarKey } from "./bibtex.ts";
+import { bibtexFor, type BibPaper, fieldOf, parseBibtex, protectTitle, recordEntry, scholarKey } from "./bibtex.ts";
 
 // As doi.org answers (one line, bare month).
 const BALDE = " @article{Balde_2022, title={Low Power Environmental Image Sensors for Remote Photogrammetry}, volume={22}, ISSN={1424-8220}, url={http://dx.doi.org/10.3390/s22197617}, DOI={10.3390/s22197617}, number={19}, journal={Sensors}, publisher={MDPI AG}, author={Balde, Alpha Yaya and Bergeret, Emmanuel and Cajal, Denis and Toumazet, Jean-Pierre}, year={2022}, month=Oct, pages={7617} }";
@@ -73,4 +73,6 @@ const clash = await bibtexFor([
 ], async () => null);
 assert.deepEqual(clash.entries.map((entry) => [entry.key, entry.doi]), [["lee2020watera", "10.2/a"], ["lee2020waterb", "10.2/b"]]);
 
+// Nested markup leaves no tag behind.
+assert.equal(fieldOf(recordEntry(paper("nested", "", { title: "Rivers <<i>i>from<</i>/i> space" })), "title"), "Rivers from space");
 console.log("bibtex tests passed");

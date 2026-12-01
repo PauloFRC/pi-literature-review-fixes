@@ -125,9 +125,19 @@ function escapeLatex(text: string): string {
 	return text.replace(/(?<!\\)([&%#])/g, "\\$1").replace(/(?<![\\$])_/g, "\\_");
 }
 
+/** Markup tags removed until none is left ("<<i>i>" leaves no "<i>"). */
+function withoutTags(text: string): string {
+	let out = text;
+	for (let before = ""; before !== out;) {
+		before = out;
+		out = out.replace(/<[^<>]*>/g, "");
+	}
+	return out;
+}
+
 /** Registry markup and dashes out, specials escaped. */
 function tidy(text: string): string {
-	return escapeLatex(text.replace(/<[^>]+>/g, "")
+	return escapeLatex(withoutTags(text)
 		// Hyphen and minus forms pdflatex's default setup does not know.
 		.replace(/[\u2010\u2011\u2212]/g, "-")
 		.replace(/[\u00a0\u2009\u202f]/g, " ")

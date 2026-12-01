@@ -229,9 +229,10 @@ function rawString(text: string): string {
 }
 
 /** PDF text that renders as plain text in marimo's Markdown (no math, no
- * accidental headings or lists from line starts). */
+ * accidental headings or lists from line starts). Backslashes are escaped
+ * too, so a "\" in the text cannot undo the escape that follows it. */
 function plainMarkdown(text: string): string {
-	return text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, " ").replace(/\$/g, "\\$").replace(/([*_`<>])/g, "\\$1");
+	return text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, " ").replace(/([\\$*_`<>])/g, "\\$1");
 }
 
 /** What OpenAlex adds to the head: journal and citation count with the
