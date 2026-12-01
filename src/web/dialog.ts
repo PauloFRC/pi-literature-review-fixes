@@ -14,6 +14,7 @@
  * (src/dialog-state.ts is the terminal wizard's state and unrelated.)
  */
 
+import { parseDoiList } from "../doilist.ts";
 import { CODE_SEARCHERS } from "../codesearch.ts";
 import { MAX_SEEDS } from "../snowball.ts";
 import { detectDialogLang, type DialogLang } from "../dialog-state.ts";
@@ -234,6 +235,9 @@ export interface DialogAnswers {
 	authorScope: "query" | "all";
 	/** "first": only papers with a picked author as first author. */
 	authorPosition?: "first" | "any";
+	/** A request made of identifiers only (DOIs, arXiv ids): looked up,
+	 * not searched. */
+	dois?: string[];
 	perSource: number;
 	minCites: number | null;
 	search: SearchOutcome | null;
@@ -513,6 +517,8 @@ export function globalCommand(text: string): "restart" | "back" | null {
  * ------------------------------------------------------------------ */
 
 export function formFromAnswers(answers: DialogAnswers, thisYear: number): SearchForm {
+	const ids = answers.dois?.length ? parseDoiList(answers.topic ?? "") : null;
+	if (ids) return { blocks: [], dois: ids.map((id) => id.seed), period: "all" };
 	const years = periodYears(answers.period, thisYear);
 	const form: SearchForm = {
 		blocks: answers.blocks,
@@ -529,6 +535,7 @@ export function formFromAnswers(answers: DialogAnswers, thisYear: number): Searc
 	if (answers.journalsOn !== "all" && answers.journalsOn.length) {
 		const names = answers.journals.filter((row) => (answers.journalsOn as string[]).includes(row.id)).map((row) => row.name);
 		form.journals = names;
+		form.journalIds = answers.journals.filter((row) => (answers.journalsOn as string[]).includes(row.id) && /^S\d+$/.test(row.id)).map((row) => row.id);
 		form.journalsListed = answers.journals.map((row) => row.name);
 		form.journalsOther = false;
 	}
@@ -1055,13 +1062,13 @@ function onAnswer(state: DialogState, event: Extract<DialogEvent, { kind: "answe
 	}
 	// "Snowball": the ticked papers become seeds (added to earlier ones);
 	// the same request runs again with the citation searching added.
-	if (chip === "snowball" && (state.answers.blocks.length || isAuthorsOnly(state.answers))) {
+	if (chip === "snowball" && (state.answers.blocks.length || isAuthorsOnly(state.answers) || state.answers.dois?.length)) {
 		const ids = (event.ids ?? []).map((id) => id.trim()).filter(Boolean);
 		if (!ids.length) return result(askPick(say(echoed, "Tick at least one paper to snowball from."), ctx));
 		const direction = event.direction === "back" || event.direction === "forward" ? event.direction : "both";
 		return snowballFrom(echoed, ids, direction, ctx);
 	}
-	if (chip === "searchAgain" && (state.answers.blocks.length || isAuthorsOnly(state.answers))) {
+	if (chip === "searchAgain" && (state.answers.blocks.length || isAuthorsOnly(state.answers) || state.answers.dois?.length)) {
 		const filters = event.filters ?? {};
 		let next = echoed;
 		if (filters.allYears) next = withAnswers(next, { period: { preset: "all" } });
@@ -1369,8 +1376,16 @@ function periodOf(event: Extract<DialogEvent, { kind: "answer" }>): { period?: P
 }
 
 function onTopic(state: DialogState, text: string, ctx: DialogContext, options: RequestOptions = { code: false, synonyms: false }): ReduceResult {
+	// Only DOIs / arXiv ids: the papers are looked up, nothing else applies.
+	const ids = parseDoiList(text);
+	if (ids) {
+		return startSearch(withAnswers(state, {
+			topic: text, dois: ids.map((id) => id.seed), blocks: [], variants: [], useVariants: false, codeAtStart: false, synonyms: false, snowball: null,
+			codeSources: [], topicsOn: [], period: { preset: "all" }, journalsOn: "all", authorsOn: "all", pickedAuthors: [], minCites: null,
+		}), ctx);
+	}
 	const next = withAnswers(state, {
-		topic: text, variants: [], useVariants: false, codeAtStart: options.code, synonyms: options.synonyms, snowball: null,
+		topic: text, dois: undefined, variants: [], useVariants: false, codeAtStart: options.code, synonyms: options.synonyms, snowball: null,
 		...(options.period ? { period: { preset: options.period } } : {}),
 		...optionAnswers(options.options),
 	});
@@ -1443,6 +1458,9 @@ function onBlocksProposed(state: DialogState, event: Extract<DialogEvent, { kind
 	const lines = plus1 ? blocksForEditing(plus1.text) : null;
 	// A late proposal after a fallback or a started search is ignored.
 	if (state.pending !== PENDING_BLOCKS) return result(state);
+	// The model could not be reached (or failed): search word by word at
+	// once, as without a model -- unless the synonym blocks are wanted.
+	if (!lines && event.error && !state.answers.synonyms) return startSearch(withAnswers(state, { blocks: derivedBlocks(state.answers.topic), variants }), ctx);
 	if (!lines) {
 		const note = event.error ? `${TEXT.blocksModelFailed} (${event.error})` : TEXT.blocksModelFailed;
 		return result(askBlocks(withAnswers(state, { blocks: derivedBlocks(state.answers.topic), variants }), ctx, note));
@@ -1601,7 +1619,7 @@ function onPick(state: DialogState, event: Extract<DialogEvent, { kind: "answer"
 	} else {
 		const parsed = parsePickAnswer(text, candidates);
 		// Typed "snowball 1 3": the same as the Snowball button.
-		if (parsed.kind === "snowball" && (state.answers.blocks.length || isAuthorsOnly(state.answers))) {
+		if (parsed.kind === "snowball" && (state.answers.blocks.length || isAuthorsOnly(state.answers) || state.answers.dois?.length)) {
 			return snowballFrom(state, parsed.ids, "both", ctx);
 		}
 		if (parsed.kind === "none") {
@@ -1905,6 +1923,7 @@ function onEffectFailed(state: DialogState, event: Extract<DialogEvent, { kind: 
 	const cleared = { ...state, pending: null };
 	switch (event.effect) {
 		case "proposeBlocks":
+			if (!state.answers.synonyms) return startSearch(withAnswers(cleared, { blocks: derivedBlocks(state.answers.topic) }), ctx);
 			return result(askBlocks(withAnswers(cleared, { blocks: derivedBlocks(state.answers.topic) }), ctx, `${TEXT.blocksModelFailed} (${event.error})`));
 		case "loadTopics":
 			if (state.answers.autoTopics) return startSearch(say(withAnswers(cleared, { autoTopics: false, topicsOn: ctx.storedTopics }), `List topics could not be loaded (${event.error}); the awesome lists run with the stored topics only.`), ctx);

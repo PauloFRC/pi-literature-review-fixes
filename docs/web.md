@@ -65,9 +65,9 @@ Models in detail: [Requirements](requirements.md). How the installed command run
 - Blocks are saved per request text in `system/keyword-blocks.json` next to the config file (`PI_LITERATURE_REVIEW_BLOCK_CACHE`). The same request searches with the same blocks.
 - Defaults: last 10 years, 30 records per source, no code sources, all journals and authors.
 
-### Search options ("+" menu)
+### Search options
 
-The **+** left of **Search** opens the options. A badge counts options that differ from the defaults. Pills under the box show what is set (the period always); a pill opens the menu, its × resets the option.
+The options button (sliders) left of **Search** opens the options. A badge counts options that differ from the defaults. Pills under the box show what is set (the period always); a pill opens the menu, its × resets the option.
 
 | Row | Control |
 |---|---|
@@ -76,11 +76,21 @@ The **+** left of **Search** opens the options. A badge counts options that diff
 | Published | 5 / 10 / 20 years / all |
 | Per source | Stepper, 30 by default, up to 50 |
 | Min. citations | Number, empty = no limit |
-| Journals | OpenAlex facet list for the request's blocks and period; exact names. Needs a request. |
+| Journals | OpenAlex facet list for the request's blocks and period; exact names. Needs a request. Ticked journals narrow the OpenAlex fetch itself (source id); the other sources are filtered by venue name. |
 | Authors | OpenAlex facet list with institutions, plus name lookup. Ticked authors are searched by OpenAlex id. Scope "on this topic" / "all their work"; position "any position" / "first author". |
 
 - A name click in the author list opens the author window (see [Results](#results)); the box still ticks.
-- **`@name`** in the request box opens an author list (arrow keys, Enter or Tab picks, Esc closes). A pick removes the text and ticks the author. An unpicked name is resolved on Search: one match is taken, otherwise the list opens.
+- **`@name`** in the request box opens a list of authors and journals (OpenAlex; arrow keys, Enter or Tab picks, Esc closes). A pick removes the text and ticks the author or journal; the box rings once, the pill lights up, and the empty box says what is picked and what Search does next. The **i** on an author row opens the author window. An unpicked name is resolved on Search: one match or one exact name is taken, otherwise the list opens. A journal needs search words or an author beside it.
+- **When the model cannot be reached**, the request is searched word by word at once, as without a model (with **Add synonyms** on, the word-by-word blocks are shown for editing instead).
+
+### DOI list
+
+A request made only of identifiers is looked up instead of searched:
+
+- DOIs, doi.org links and arXiv ids, separated by spaces, commas, semicolons or line breaks; up to 100.
+- One OpenAlex lookup, no other source, no filters, no abstract gate. The list keeps the typed order.
+- Identifiers OpenAlex does not know: "n not found" beside the paper count, the identifiers in its tooltip.
+- Tick and download as from any list; Snowball works from it.
 
 ### Author-only search
 

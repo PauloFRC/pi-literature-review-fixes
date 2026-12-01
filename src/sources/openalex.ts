@@ -106,6 +106,62 @@ export function buildAuthorIdFilter(ids: string[] | undefined): string {
 	return clean.length ? `authorships.author.id:${clean.join("|")}` : "";
 }
 
+/** Picked journals as an OpenAlex filter: primary_location.source.id with
+ * pipe-joined source ids. Pure. Empty = no filter. */
+export function buildSourceIdFilter(ids: string[] | undefined): string {
+	const clean = (ids ?? [])
+		.map((id) => id.replace(/^https?:\/\/openalex\.org\//i, "").trim())
+		.filter((id) => /^S\d+$/.test(id));
+	return clean.length ? `primary_location.source.id:${clean.join("|")}` : "";
+}
+
+export interface JournalMatch {
+	/** Short OpenAlex source id, "S141808269". */
+	id: string;
+	name: string;
+	/** Publisher as OpenAlex prints it, empty when unknown. */
+	hint: string;
+	works: number | undefined;
+	/** ISSN, empty when unknown. */
+	issn: string;
+}
+
+/** Pure: the source autocomplete answer -> journals (measured shape
+ * 2026-12-01: results[].id/display_name/hint/works_count/external_id). */
+export function parseSourceAutocomplete(data: unknown): JournalMatch[] {
+	const results = (data as { results?: unknown })?.results;
+	if (!Array.isArray(results)) return [];
+	const seen = new Set<string>();
+	const matches: JournalMatch[] = [];
+	for (const entry of results as Array<Record<string, unknown>>) {
+		const id = typeof entry?.id === "string" ? entry.id.replace(/^https?:\/\/openalex\.org\//i, "").trim() : "";
+		const name = typeof entry?.display_name === "string" ? entry.display_name.trim() : "";
+		if (!/^S\d+$/.test(id) || !name || seen.has(id)) continue;
+		seen.add(id);
+		const hint = typeof entry.hint === "string" ? entry.hint.trim() : "";
+		matches.push({
+			id,
+			name,
+			hint: /unknown/i.test(hint) ? "" : hint,
+			works: Number.isInteger(entry.works_count) ? (entry.works_count as number) : undefined,
+			issn: typeof entry.external_id === "string" ? entry.external_id.trim() : "",
+		});
+	}
+	return matches;
+}
+
+/** Journal name lookup for "@" in the request box: GET /autocomplete/
+ * sources?q=<prefix>. An optional signal bounds the wait. */
+export async function autocompleteSources(prefix: string, signal?: AbortSignal): Promise<JournalMatch[]> {
+	const params = withContact(new URLSearchParams({ q: prefix.trim() }));
+	const response = await fetchType(
+		`${AUTOCOMPLETE_URL.replace(/authors$/, "sources")}?${params}`,
+		{ headers: HEADERS(), ...(signal ? { signal } : {}) },
+		{ retry: false },
+	);
+	return parseSourceAutocomplete(await response.json());
+}
+
 export interface AuthorMatch {
 	/** Short OpenAlex id, "A5059343226". */
 	id: string;
@@ -208,8 +264,9 @@ export function buildWorksParams(query: string, rows: number, scope?: SourceScop
 	// papers BY those authors on the topic instead of the global relevance
 	// head the post-filter would decimate. Ids win over names (exact).
 	const authorFilter = buildAuthorIdFilter(scope?.authorIds) || buildAuthorSearchFilter(scope?.authors);
-	// Type exclusion first, then the author filter (comma = AND).
-	params.set("filter", [`type:!${OPENALEX_EXCLUDED_TYPES.join("|")}`, authorFilter].filter(Boolean).join(","));
+	const sourceFilter = buildSourceIdFilter(scope?.sourceIds);
+	// Type exclusion first, then the author and journal filters (comma = AND).
+	params.set("filter", [`type:!${OPENALEX_EXCLUDED_TYPES.join("|")}`, authorFilter, sourceFilter].filter(Boolean).join(","));
 	return params;
 }
 

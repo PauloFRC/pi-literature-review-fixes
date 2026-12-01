@@ -34,6 +34,8 @@ import {
 	isAuthorsOnly,
 } from "./dialog.ts";
 import type { JobInfo } from "./jobs.ts";
+import type { SearchForm as SearchFormT } from "./intake.ts";
+import { deriveGroupsFromQuery } from "../intake.ts";
 import type { AnswerView } from "./dialog.ts";
 
 const library = [
@@ -472,11 +474,16 @@ function job(kind: JobInfo["kind"], id: string, state: JobInfo["state"] = "runni
 	// The model failing to propose falls back the same way.
 	let s2 = initialDialog(context());
 	s2 = step(s2, { kind: "answer", text: "prose request about rivers and depth" }).state;
-	s2 = step(s2, { kind: "effectFailed", effect: "proposeBlocks", error: "timeout" }).state;
-	assert.equal(s2.step, "blocks");
-	assert.match(last(s2).note ?? "", /timeout/);
-	s2 = step(s2, { kind: "blocks", variants: null, error: "empty answer" }).state; // late event after a fallback is harmless
-	assert.equal(s2.step, "blocks");
+	out = step(s2, { kind: "effectFailed", effect: "proposeBlocks", error: "timeout" });
+	assert.equal(out.effects[0]?.kind, "startSearch");
+	assert.deepEqual(out.state.answers.blocks, deriveGroupsFromQuery("prose request about rivers and depth").map((group) => group.join(" OR ")));
+	// An unreachable model (error on the blocks event) searches at once too.
+	let s4 = step(initialDialog(context()), { kind: "answer", text: "camera network" }).state;
+	out = step(s4, { kind: "blocks", variants: null, error: "Connection error." });
+	assert.equal(out.effects[0]?.kind, "startSearch");
+	assert.deepEqual(out.state.answers.blocks, ["camera", "network"]);
+	s4 = step(out.state, { kind: "blocks", variants: null, error: "late" }).state; // late event after the start is harmless
+	assert.notEqual(s4.step, "blocks");
 	// Direct way: chat about one PDF, single pick, then a question without a model is refused.
 	let s3 = initialDialog(ctx);
 	s3 = step(s3, { kind: "answer", chip: "pdfChat" }, ctx).state;
@@ -1149,4 +1156,26 @@ console.log("dialog add-on tests ok");
 	assert.equal(baseOfPdfHref("/base/pdf/My%20Paper.pdf#page=3"), "My Paper");
 	assert.equal(baseOfPdfHref("/files/x.html"), "");
 	console.log("dialog letter tests ok");
+}
+
+// ---- a request of DOIs only is looked up, not searched; picked journals narrow OpenAlex ----
+{
+	const { intakeFromForm } = await import("./intake.ts");
+	const out = step(initialDialog(context()), { kind: "answer", text: "10.3390/rs13081505 https://doi.org/10.3390/rs18010132", period: "10y" });
+	assert.equal(out.effects[0]?.kind, "startSearch");
+	const form = (out.effects[0] as unknown as { form: SearchFormT }).form;
+	assert.deepEqual(form.dois, ["10.3390/rs13081505", "https://doi.org/10.3390/rs18010132"]);
+	assert.equal(form.period, "all");
+	const intake = intakeFromForm(form);
+	assert.deepEqual(intake.options.idList?.map((id) => id.doi), ["10.3390/rs13081505", "10.3390/rs18010132"]);
+	assert.deepEqual(intake.options.filters, {});
+	// A stale list never turns a normal request into a lookup.
+	assert.equal(formFromAnswers({ ...out.state.answers, topic: "river depth", blocks: ["river", "depth"] }, 2026).dois, undefined);
+	// Journals picked by "@" (OpenAlex source ids) reach the OpenAlex fetch.
+	const picked = step(initialDialog(context({ hasModel: false, modelLabel: null })), { kind: "answer", text: "river depth", options: { journals: { rows: [{ id: "S141808269", name: "Remote Sensing of Environment", works: 12000 }], on: ["S141808269"] } } } as never, context({ hasModel: false, modelLabel: null }));
+	const jform = (picked.effects[0] as unknown as { form: SearchFormT }).form;
+	assert.deepEqual(jform.journalIds, ["S141808269"]);
+	assert.deepEqual(intakeFromForm(jform).options.sourceIds, ["S141808269"]);
+	assert.deepEqual(intakeFromForm(jform).options.filters?.venues, ["Remote Sensing of Environment"]);
+	console.log("dialog doi-list + journal tests ok");
 }

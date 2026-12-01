@@ -99,7 +99,7 @@ import { MAX_SEEDS } from "../snowball.ts";
 import { mergeSnowball, payloadKeys } from "../snowmerge.ts";
 import { parseIdentifier, renderFetchReport, runSelection, type SelectionRunOptions } from "../selection.ts";
 import { listsForTopic } from "../sources/ecosystems.ts";
-import { type AuthorMatch, autocompleteAuthors, authorFacets, type FacetPage, type FacetScope, journalFacets } from "../sources/openalex.ts";
+import { type AuthorMatch, autocompleteAuthors, autocompleteSources, type JournalMatch, authorFacets, type FacetPage, type FacetScope, journalFacets } from "../sources/openalex.ts";
 import { contactMailto } from "../types.ts";
 import {
 	type AnswerView,
@@ -170,6 +170,7 @@ export interface WebDeps {
 	/** DOI of an author's most cited work (the ORCID fallback without a card). */
 	topWorkDoi: (authorId: string, signal?: AbortSignal) => Promise<string>;
 	autocompleteAuthors: (prefix: string, signal: AbortSignal) => Promise<AuthorMatch[]>;
+	autocompleteJournals: (prefix: string, signal: AbortSignal) => Promise<JournalMatch[]>;
 	listsForTopic: (topic: string, signal: AbortSignal) => Promise<{ lists: number; names: string[] } | null>;
 	checkEmbedModel: (signal?: AbortSignal) => Promise<DoctorState>;
 	pullEmbedModel: (onProgress: (line: string) => void, signal: AbortSignal) => Promise<void>;
@@ -253,6 +254,7 @@ const JOURNAL_LIMIT = 12;
 const FRESH_TEMPERATURE = 0.8;
 const AUTHOR_LIMIT = 12;
 const AUTHOR_MATCH_LIMIT = 6;
+const JOURNAL_MATCH_LIMIT = 4;
 const CODE_TOPIC_LIMIT = 5;
 const LOOKUP_TIMEOUT_MS = 8_000;
 const COOKIE = "plr_token";
@@ -322,6 +324,7 @@ export function realWebDeps(): WebDeps {
 		authorFacets,
 		authorMetrics: (ids) => fetchAuthorMetrics(ids, () => {}),
 		autocompleteAuthors,
+		autocompleteJournals: autocompleteSources,
 		listsForTopic: async (topic, signal) => {
 			const lists = await listsForTopic(topic, signal);
 			return { lists: lists.length, names: lists.slice(0, 2).map((list) => list.slug.split("/")[1] ?? list.slug) };
@@ -2730,6 +2733,14 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 				otherCount: page.otherCount,
 			});
 		}
+		// "@" in the request box: journals by name (OpenAlex sources).
+		if (route === "POST /api/search/journal-lookup") {
+			const body = (await readBody(req)) as Record<string, unknown>;
+			const prefix = typeof body.q === "string" ? body.q.trim() : "";
+			if (prefix.length < 3) return json(res, 200, { matches: [] });
+			const matches = (await deps.autocompleteJournals(prefix, AbortSignal.timeout(LOOKUP_TIMEOUT_MS))).slice(0, JOURNAL_MATCH_LIMIT);
+			return json(res, 200, { matches });
+		}
 		if (route === "POST /api/search/author-lookup") {
 			const body = (await readBody(req)) as Record<string, unknown>;
 			const prefix = typeof body.q === "string" ? body.q.trim() : "";
@@ -2768,6 +2779,7 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
 				yearFrom: typeof payload.filters?.yearFrom === "number" ? payload.filters.yearFrom : null,
 				thisYear: new Date().getFullYear(),
 				rows: cardRows(payload as never, library.keys),
+				notFound: Array.isArray((payload as { ids_not_found?: unknown }).ids_not_found) ? (payload as { ids_not_found: string[] }).ids_not_found : [],
 			});
 		}
 		// Provenance behind a flow diagram (the PRISMA viewer's Details):

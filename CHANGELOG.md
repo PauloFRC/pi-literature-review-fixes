@@ -6,6 +6,26 @@ All notable changes to this package are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Search: "@" in the request box finds journals as well as authors; a
+  picked journal narrows the OpenAlex search to that journal.
+- Search: an "i" on each author in the "@" list opens the author window.
+- Search: a request of DOIs or arXiv ids only (pasted, up to 100) lists
+  those papers for ticking and download; identifiers OpenAlex does not
+  know are named.
+- Search: after an "@" pick the request box rings once, the pill lights
+  up, and the empty box says what is picked and what Search does next.
+- Search: the options button left of Search shows sliders instead of "+".
+- Search: the request box shows one standing hint ("@" for authors or
+  journals, DOIs) instead of rotating example requests.
+
+### Fixed
+
+- Search: when the configured model could not be reached, the request
+  stopped at a keyword-block question; it is now searched word by word at
+  once, as without a model.
+
 ## [0.5.0] - 2026-11-30
 
 Paper notebooks (marimo, set up from the paper's method sections), one

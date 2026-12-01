@@ -251,6 +251,7 @@ Adapter and engine of a stage share their basename.
 |---|---|
 | `extensions/search.ts` | `pi-literature-search` tool + `/lit-search`: intake wizard (tabs, variant suggestions via the Pi model, journal/author loaders), digest card, download question |
 | `src/search.ts` | run orchestration: per source and query fetch, pipeline steps, payload, source failures |
+| `src/doilist.ts` | a request of identifiers only (DOIs, arXiv ids): `parseDoiList`, `lookupDoiList` at OpenAlex |
 | `src/sources/arxiv.ts`, `crossref.ts`, `openalex.ts`, `semanticscholar.ts` | one client per source: query building (booleans, author scope), record normalization. OpenAlex also: facets, abstract reconstruction, access classification (`accessFromWork`, `lookupAccessByDoi`), author window lookups (`lookupWorkAuthors`, `lookupAuthorFacts`). CrossRef also: data links (`lookupDataLinksByDoi`, `DATA_ARCHIVES`) |
 | `src/sources/datacite.ts` | DataCite related identifiers (`lookupDataciteLinks`, `dataLinksFromRelated`); combined CrossRef + DataCite lookup (`lookupAllDataLinks`); software search for the `datacite-software` code source (`searchSoftware`, `dataciteBlockQuery`, `parseSoftwareHits`) |
 | `src/sources/websearch.ts` | the user's own web search engine for the `web-search` code source: SearXNG (`searxngUrl`) or Exa (`exaApiKey`); `webEngine`, response parsers |

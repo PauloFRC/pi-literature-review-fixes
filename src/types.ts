@@ -71,6 +71,10 @@ export interface SourceScope {
 	/** Picked authors as OpenAlex ids (exact); OpenAlex uses them instead
 	 * of the names, the other sources only know names. */
 	authorIds?: string[];
+	/** Picked journals as OpenAlex source ids ("S141808269"): OpenAlex
+	 * fetches only their papers; the other sources rely on the venue
+	 * post-filter. */
+	sourceIds?: string[];
 	/** "all": the picked authors' works regardless of the query (the text
 	 * search is dropped where the source can search by author alone);
 	 * "query" (default): author AND query. */

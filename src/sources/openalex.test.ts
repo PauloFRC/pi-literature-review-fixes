@@ -9,6 +9,8 @@ import { arxivIdOfWork, authorFacts, workFacts, accessFromWork, buildAuthorSearc
 	autocompleteAuthors,
 	buildAuthorIdFilter,
 	buildWorksParams,
+	buildSourceIdFilter,
+	parseSourceAutocomplete,
 	parseAuthorAutocomplete,
 	searchOpenalex,
 } from "./openalex.ts";
@@ -391,5 +393,19 @@ assert.equal(arxivIdOfWork({ doi: "https://doi.org/10.1038/s41586-025-10072-4", 
 assert.equal(arxivIdOfWork({ locations: [{ landing_page_url: "https://doi.org/10.48550/arxiv.2303.08774" }] }), "2303.08774");
 assert.equal(arxivIdOfWork({ locations: [{ landing_page_url: null, pdf_url: "https://arxiv.org/pdf/2101.00001v3" }] }), "2101.00001");
 assert.equal(arxivIdOfWork({ locations: [{ landing_page_url: "https://www.mdpi.com/x" }] }), "");
+
+// Picked journals: source id filter beside the type and author filters.
+assert.equal(buildSourceIdFilter(["https://openalex.org/S141808269", "S1", "junk"]), "primary_location.source.id:S141808269|S1");
+assert.equal(buildSourceIdFilter([]), "");
+assert.match(buildWorksParams("water", 5, { sourceIds: ["S141808269"] }).get("filter") ?? "", /,primary_location\.source\.id:S141808269$/);
+// Journal autocomplete (shape measured 2026-12-01).
+assert.deepEqual(parseSourceAutocomplete({ results: [
+	{ id: "https://openalex.org/S141808269", display_name: "Remote Sensing of Environment", hint: "Elsevier BV", works_count: 12000, external_id: "0034-4257" },
+	{ id: "https://openalex.org/S4306514177", display_name: "International Symposium", hint: "host organization unknown", works_count: 188, external_id: null },
+	{ id: "https://openalex.org/A1", display_name: "Not a source" },
+] }), [
+	{ id: "S141808269", name: "Remote Sensing of Environment", hint: "Elsevier BV", works: 12000, issn: "0034-4257" },
+	{ id: "S4306514177", name: "International Symposium", hint: "", works: 188, issn: "" },
+]);
 
 console.log("openalex.test.ts: all assertions passed");

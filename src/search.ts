@@ -9,6 +9,7 @@
  * (query variants, block proposals) arrives upstream as plain input.
  */
 
+import { type ListedId, lookupDoiList } from "./doilist.ts";
 import { IN_BROWSER } from "./types.ts";
 import {
 	applyFilters,
@@ -117,6 +118,13 @@ export interface SearchOptions {
 	 * names travel in filters.pickedAuthors for the other sources and the
 	 * post-filter). */
 	authorIds?: string[];
+	/** Picked journals as OpenAlex source ids (OpenAlex fetches only their
+	 * papers; the venue post-filter covers the other sources). */
+	sourceIds?: string[];
+	/** A list of identifiers instead of a search: the papers are looked up
+	 * by DOI / arXiv id at OpenAlex; no other source runs, no topic gates
+	 * (the query is the list itself). */
+	idList?: ListedId[];
 	/** "all": the picked authors' works regardless of the query (OpenAlex
 	 * by id citation-sorted, CrossRef/arXiv by name alone; Semantic Scholar
 	 * cannot search by author and is skipped, noted as such); default
@@ -178,6 +186,7 @@ export async function runSearch(options: SearchOptions) {
 	// every source then ignores the text, so one empty query carries them.
 	const authorsOnly = options.authorScope === "all" && (options.filters?.pickedAuthors?.some(Boolean) ?? false)
 		&& ![options.query, ...(options.queryVariants ?? [])].some((query) => typeof query === "string" && query.trim());
+	const idList = options.idList?.length ? options.idList : null;
 	const perSource = Math.min(
 		Math.max(1, Math.trunc(options.perSource ?? DEFAULT_PER_SOURCE)),
 		authorsOnly ? MAX_AUTHOR_WORKS_PER_SOURCE : MAX_PER_SOURCE,
@@ -204,7 +213,7 @@ export async function runSearch(options: SearchOptions) {
 	// through unchanged). ONE structure per query drives both the boolean
 	// source search AND the on_target labeling.
 	const blocksByQuery: TermGroups[] = queries.map((query, index) =>
-		(index === 0 && termGroups.length ? termGroups : sanitizeTermGroups(queryBlocks(query))));
+		(idList ? [] : index === 0 && termGroups.length ? termGroups : sanitizeTermGroups(queryBlocks(query))));
 
 	const aborted = () => {
 		if (options.signal?.aborted) throw new Error("search aborted by the user");
@@ -249,6 +258,7 @@ export async function runSearch(options: SearchOptions) {
 	const scopeFor = (index: number): SourceScope => ({
 		...(scopeAuthors ? { authors: scopeAuthors } : {}),
 		...(authorIds?.length ? { authorIds } : {}),
+		...(options.sourceIds?.length ? { sourceIds: options.sourceIds } : {}),
 		...(authorScope === "all" ? { authorScope } : {}),
 		...(blocksByQuery[index].length ? { blocks: blocksByQuery[index] } : {}),
 	});
@@ -302,7 +312,28 @@ export async function runSearch(options: SearchOptions) {
 	};
 	type Job = { source: string; kind: "database" | "code" | "citation"; run: Promise<SourceRun> | null; skip?: string };
 	const jobs: Job[] = [];
-	for (const source of options.snowballOnly ? [] : sources) {
+	// A list of identifiers: one OpenAlex lookup replaces every source.
+	let idsNotFound: string[] = [];
+	if (idList) {
+		jobs.push({ source: "openalex", kind: "database", run: (async (): Promise<SourceRun> => {
+			const out: SourceRun = { records: [], counts: [], failures: [], lists: [], succeeded: false };
+			try {
+				const found = await lookupDoiList(idList);
+				warn(`source 'openalex': ${found.records.length} of ${idList.length} identifier(s) found`);
+				out.records.push(...found.records);
+				out.counts.push({ source: "openalex", query: queries[0], count: found.records.length });
+				idsNotFound = found.missing;
+				if (found.missing.length) out.failures.push({ source: "openalex (identifier lookup)", error: `not found: ${found.missing.join(", ")}` });
+				out.succeeded = true;
+			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
+				warn(`source 'openalex' failed: ${message}`);
+				out.failures.push({ source: "openalex", error: message });
+			}
+			return out;
+		})() });
+	}
+	for (const source of options.snowballOnly || idList ? [] : sources) {
 		const search = SEARCHERS[source];
 		if (!search) {
 			warn(`unknown source '${source}'; skipping (available: ${Object.keys(SEARCHERS).join(", ")})`);
@@ -329,7 +360,7 @@ export async function runSearch(options: SearchOptions) {
 	// cite. Identification, not enrichment -- they run even with enrich:false.
 	const listTopics = options.codeListTopics ?? codeListTopics();
 	const codeContext = { signal: options.signal, warn, listTopics };
-	for (const source of options.snowballOnly ? [] : codeSources) {
+	for (const source of options.snowballOnly || idList ? [] : codeSources) {
 		const search = CODE_SEARCHERS[source];
 		if (!search) {
 			warn(`unknown code source '${source}'; skipping (available: ${Object.keys(CODE_SEARCHERS).join(", ")})`);
@@ -454,7 +485,7 @@ export async function runSearch(options: SearchOptions) {
 	// visible and selectable there, never silently gone. An author-only
 	// search has no topic to judge, so it keeps every work (publishers
 	// such as Elsevier withhold abstracts from the open sources).
-	const abstractGate = authorsOnly ? { kept: scored, dropped: [] } : dropWithoutAbstract(scored, (record) =>
+	const abstractGate = authorsOnly || idList ? { kept: scored, dropped: [] } : dropWithoutAbstract(scored, (record) =>
 		options.enrich === false
 			? "no abstract (sources delivered none; enrichment disabled)"
 			: !s2ApiKey()
@@ -544,6 +575,8 @@ export async function runSearch(options: SearchOptions) {
 	return {
 		query: queries[0] ?? options.query,
 		query_variants: multiQuery ? queries.slice(1) : null,
+		// A looked-up identifier list: the identifiers OpenAlex does not know.
+		...(idList ? { ids_not_found: idsNotFound } : {}),
 		generated: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
 		sources_used: sourcesUsed,
 		// Requested depth, logged by digest and HTML meta.

@@ -325,8 +325,14 @@ button.primary:hover { background: #000000; }
 .chat.entry .mention { bottom: auto; top: calc(100% + 0.4rem); }
 .mention .mrow { display: flex; align-items: baseline; gap: 0.5rem; padding: 0.3rem 0.5rem; border-radius: 6px; cursor: pointer; font-size: 0.86rem; }
 .mention .mrow.on, .mention .mrow:hover { background: var(--accent-soft); }
-.mention .mname { flex-shrink: 0; white-space: nowrap; }
-.mention small { color: var(--muted); margin-left: auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mention .mname { flex-shrink: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mention { overflow-x: hidden; }
+.rsub .notfound { color: #a5541b; text-decoration: underline dotted; cursor: help; }
+.mention small { color: var(--muted); margin-left: auto; min-width: 0; max-width: 45%; flex-shrink: 2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mention .mrow .ico { width: 0.95rem; height: 0.95rem; flex-shrink: 0; align-self: center; color: var(--muted); }
+.mention .minfo { flex-shrink: 0; align-self: center; display: grid; place-items: center; width: 1.4rem; height: 1.4rem; border: 0; border-radius: 6px; background: transparent; color: var(--muted); padding: 0; cursor: pointer; }
+.mention .minfo svg { width: 1rem; height: 1rem; }
+.mention .minfo:hover { color: var(--ink); background: #fff; }
 .mention .wait { font-size: 0.82rem; color: var(--muted); display: flex; gap: 0.4rem; align-items: center; padding: 0.3rem 0.5rem; }
 .chat.entry .plusmenu { bottom: auto; top: calc(100% + 0.5rem); max-height: min(44vh, 34rem); }
 .plusmenu input { flex: none; }
@@ -1255,3 +1261,10 @@ dialog.modal h3 { overflow-wrap: anywhere; }
 .askmenu button.off { opacity: 0.5; }
 /* The question of a paper chat: a flat, nearly square bubble. */
 .msg.user:not(.request) .bubble { border-radius: 4px; background: #f1f1ec; padding: 0.45rem 0.8rem; }
+
+/* A fresh "@" pick: the request box rings once, its pill lights up. */
+@keyframes pickring { 0% { box-shadow: 0 0 0 0 rgba(224,183,74,0.6); border-color: #e0b74a; } 100% { box-shadow: 0 0 0 9px rgba(224,183,74,0); } }
+.composer.picked { animation: pickring 1.3s ease-out; }
+@keyframes pickpill { 0% { background: #fbe7b0; border-color: #e0b74a; transform: scale(1.08); } 60% { background: #fbe7b0; border-color: #e0b74a; transform: scale(1); } 100% { background: #fff; } }
+.pills .pill.picked { animation: pickpill 1.6s ease-out; }
+@media (prefers-reduced-motion: reduce) { .composer.picked, .pills .pill.picked { animation: none; } }

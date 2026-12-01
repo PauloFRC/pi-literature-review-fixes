@@ -6,6 +6,7 @@
  * rejected value is reported as a warning, never silently applied.
  */
 
+import { parseDoiList } from "../doilist.ts";
 import { CODE_SEARCHERS } from "../codesearch.ts";
 import { MAX_SEEDS } from "../snowball.ts";
 import {
@@ -44,6 +45,11 @@ export interface SearchForm {
 	journals?: string[];
 	journalsOther?: boolean;
 	journalsListed?: string[];
+	/** OpenAlex source ids of the ticked journals ("S..."): OpenAlex then
+	 * fetches only their papers. */
+	journalIds?: string[];
+	/** Identifiers (DOIs, arXiv ids) to look up instead of a search. */
+	dois?: string[];
 	authors?: string[];
 	authorsOther?: boolean;
 	authorsListed?: string[];
@@ -83,6 +89,12 @@ export function periodRange(form: SearchForm, thisYear = new Date().getFullYear(
 
 export function intakeFromForm(form: SearchForm, thisYear = new Date().getFullYear()): IntakeResult {
 	const warnings: string[] = [];
+	// A list of identifiers: looked up as they are, no filters.
+	const idList = parseDoiList(strings(form.dois).join(" "));
+	if (idList) {
+		const listed = queryFromBlockAnswers([], idList.map((id) => id.seed).join(" "));
+		return { options: { query: listed.query, idList, filters: {}, enrich: true }, warnings, query: listed };
+	}
 	const query = queryFromBlockAnswers(strings(form.blocks).slice(0, QUERY_BLOCK_MAX), text(form.freeText));
 	const filters: ResultFilters = {};
 
@@ -131,6 +143,9 @@ export function intakeFromForm(form: SearchForm, thisYear = new Date().getFullYe
 			filters.venuesListed = journalsListed;
 		}
 	}
+	// The fetch itself narrows to the journals only when nothing outside
+	// them may pass.
+	const sourceIds = filters.venues && !filters.venuesOther ? strings(form.journalIds).filter((id) => /^S\d+$/.test(id)) : [];
 
 	// Authors: picked from the lookup (exact ids) win over the listed rows.
 	const picked = Array.isArray(form.pickedAuthors)
@@ -173,6 +188,7 @@ export function intakeFromForm(form: SearchForm, thisYear = new Date().getFullYe
 		codeListTopics: codeSources.includes("awesome-lists") && codeTopics.length ? codeTopics : undefined,
 		snowball: snowballSeeds.length ? { seeds: snowballSeeds, direction: snowballDirection } : undefined,
 		authorIds,
+		...(sourceIds.length ? { sourceIds } : {}),
 		authorScope,
 		enrich: true,
 	};

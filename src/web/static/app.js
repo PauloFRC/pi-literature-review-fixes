@@ -727,10 +727,13 @@ ${row.abstract ? `<details class="abs"><summary>Abstract</summary>${esc(row.abst
 		const pool = data.rows.filter((row) => entry.showDropped || !row.dropped);
 		const kinds = nameCounts(pool, (row) => [row.kind || "unknown"]).sort((a, b) => Object.keys(KIND_LABEL).indexOf(a[0]) - Object.keys(KIND_LABEL).indexOf(b[0]));
 		const codeOn = Boolean(data.code_sources_used && data.code_sources_used.length);
-		// A search of picked authors' works has no keywords to edit or pair code with.
-		const byAuthors = Boolean(state.dialog && state.dialog.answers && authorsOnlyAnswers(state.dialog.answers));
+		// A search of picked authors' works (or a looked-up DOI list) has no
+		// keywords to edit or pair code with.
+		const byAuthors = Boolean(state.dialog && state.dialog.answers && (authorsOnlyAnswers(state.dialog.answers) || (state.dialog.answers.dois || []).length));
 		const blocks = (state.dialog && state.dialog.answers && state.dialog.answers.blocks.length ? state.dialog.answers.blocks : String(data.query || "").split(" AND ").map((block) => block.replace(/^\(|\)$/g, ""))).map((block) => `(${block})`).join(" AND ");
-		return `<div class="rhead"><span class="rcount"><b>${rows.length}</b> paper${rows.length === 1 ? "" : "s"} <span class="rsub">(${free} with free full text${hidden ? `, ${hidden} hidden by filters` : ""})</span></span>
+		const missing = Array.isArray(data.notFound) ? data.notFound : [];
+		const notFound = missing.length ? `, <span class="notfound" title="Not found at OpenAlex: ${esc(missing.join(", "))}">${missing.length} not found</span>` : "";
+		return `<div class="rhead"><span class="rcount"><b>${rows.length}</b> paper${rows.length === 1 ? "" : "s"} <span class="rsub">(${free} with free full text${hidden ? `, ${hidden} hidden by filters` : ""}${notFound})</span></span>
 </div>
 <div class="rtools"><span class="sortwrap"><button type="button" class="ibtn ${entry.sortOpen ? "on" : ""}" data-act="sort" title="Sort the list" aria-haspopup="menu" aria-expanded="${entry.sortOpen ? "true" : "false"}">${ICON_SORT}${SORT_LABELS[entry.sort]}</button>${entry.sortOpen ? `<div class="sortmenu" role="menu">${Object.entries(SORT_LABELS).map(([key, label]) => `<button type="button" role="menuitemradio" aria-checked="${entry.sort === key}" class="${entry.sort === key ? "on" : ""}" data-act="sortby" data-sort="${key}">${label}</button>`).join("")}</div>` : ""}</span>
 <button type="button" class="ibtn ${active.length ? "on" : ""}" data-act="filters" title="Filter the list">${ICON_FILTER}Filter${active.length ? ` (${active.length})` : ""}</button>
@@ -1425,10 +1428,9 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 	// Example inputs typed letter by letter into the (grey) placeholder of
 	// the input box while a conversation shows only its first question.
 	const ENTRY_EXAMPLES = {
+		// One line only: a hint, typed once and then left standing.
 		topic: [
-			"I want to search articles about flood mapping using satellite imagery",
-			"River water level estimation from Sentinel-1 altimetry, papers with code",
-			"Glacier surface velocity from Sentinel-2 feature tracking since 2018",
+			"Type your search query, use “@” for authors or journals, or paste DOIs",
 		],
 		ask: [
 			"Which methods do these papers use to estimate water levels?",
@@ -1454,8 +1456,50 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 	function dismissEntryTyping() {
 		if (!entryKey) return;
 		entryDismissed = entryKey;
+		const hint = standingHint(entryKey.split(":")[0]);
 		stopEntryTyping();
-		$("input").placeholder = "";
+		$("input").placeholder = hint;
+	}
+	/** With authors or journals picked, the empty request box says what is
+	 * chosen and what Search does next (the pills sit below and are easy to
+	 * miss); without, the standing hint returns. */
+	function pickHint() {
+		if (state.chatMenu || !state.dialog || (state.dialog.step !== "start" && state.dialog.step !== "topic")) return "";
+		const authors = pickedAuthors(state.options);
+		const journals = pickedJournals(state.options);
+		if (!authors.length && !journals.length) return "";
+		const inJournals = journals.length ? ` in ${journals.length === 1 ? journals[0].name : "these journals"}` : "";
+		if (!authors.length) return `Add search words to search${inJournals}`;
+		return `Add search words for ${authors.length === 1 ? authors[0].name : "these authors"}, or press Search for all their work${inJournals}`;
+	}
+	let pickHinted = false;
+	function syncPickHint() {
+		const hint = pickHint();
+		const input = $("input");
+		if (hint) {
+			if (entryTimer) { clearTimeout(entryTimer); entryTimer = null; }
+			input.placeholder = hint;
+			pickHinted = true;
+		} else if (pickHinted) {
+			pickHinted = false;
+			input.placeholder = standingHint("topic");
+		}
+	}
+	/** A fresh "@" pick: the box rings once and its pill lights up. */
+	function flashPick(kind) {
+		const box = $("composer");
+		const pill = $("pills").querySelector(`[data-go="${kind}"]`);
+		for (const el of [box, pill]) {
+			if (!el) continue;
+			el.classList.remove("picked");
+			void el.offsetWidth; // restart the animation
+			el.classList.add("picked");
+		}
+	}
+	/** A step with a single example line keeps it as a standing hint. */
+	function standingHint(step) {
+		const lines = ENTRY_EXAMPLES[step];
+		return lines && lines.length === 1 ? lines[0] : "";
 	}
 	/** Type the examples of this step in a loop; a running loop for the same
 	 * question is left alone (dialog frames re-render the page). While the
@@ -1547,17 +1591,20 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		if (entryKey === key) return;
 		stopEntryTyping();
 		const input = $("input");
-		if (entryDismissed && entryDismissed.split(":").slice(0, 2).join(":") === key.split(":").slice(0, 2).join(":")) { input.placeholder = ""; return; }
+		if (entryDismissed && entryDismissed.split(":").slice(0, 2).join(":") === key.split(":").slice(0, 2).join(":")) { input.placeholder = personal ? "" : standingHint(single ? "ask1" : step); return; }
 		entryKey = key;
 		if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) { input.placeholder = examples[0]; return; }
 		let which = 0;
 		let pos = 0;
 		const tick = () => {
+			if (pickHinted) { entryTimer = null; return; }
 			const text = examples[which];
 			if (input.value) { entryTimer = setTimeout(tick, 600); return; }
 			pos += 1;
 			input.placeholder = text.slice(0, pos);
 			if (pos < text.length) { entryTimer = setTimeout(tick, 38); return; }
+			// A single line stays where it is.
+			if (examples.length === 1) { entryTimer = null; return; }
 			which = (which + 1) % examples.length;
 			pos = 0;
 			entryTimer = setTimeout(tick, 3400);
@@ -1671,7 +1718,7 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 	const PER_SOURCE_DEFAULT = 30;
 	const PER_SOURCE_MAX = 50;
 	const freshFacet = () => ({ rows: null, on: new Set(), key: null, loading: false, open: false, error: "" });
-	const freshOptions = () => ({ syn: { lines: null, key: null, loading: false, error: "", open: true }, synonyms: false, code: false, period: "10y", perSource: PER_SOURCE_DEFAULT, minCites: null, journals: freshFacet(), authors: { ...freshFacet(), matches: [], picked: new Map(), lookup: "", scope: "query", first: false } });
+	const freshOptions = () => ({ syn: { lines: null, key: null, loading: false, error: "", open: true }, synonyms: false, code: false, period: "10y", perSource: PER_SOURCE_DEFAULT, minCites: null, journals: { ...freshFacet(), picked: new Map() }, authors: { ...freshFacet(), matches: [], picked: new Map(), lookup: "", scope: "query", first: false } });
 	state.options = freshOptions();
 	const OPTION_ICON = {
 		synonyms: '<path d="M4 9.5c2.7-2.6 5.3-2.6 8 0s5.3 2.6 8 0M4 15.5c2.7-2.6 5.3-2.6 8 0s5.3 2.6 8 0"/>',
@@ -1691,7 +1738,15 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		return years ? new Date().getFullYear() - (years - 1) : undefined;
 	}
 	function setCount(o) {
-		return [o.synonyms, o.code, o.perSource !== PER_SOURCE_DEFAULT, o.minCites !== null, o.journals.on.size > 0, authorCount(o) > 0].filter(Boolean).length;
+		return [o.synonyms, o.code, o.perSource !== PER_SOURCE_DEFAULT, o.minCites !== null, journalCount(o) > 0, authorCount(o) > 0].filter(Boolean).length;
+	}
+	/** Ticked journals: picked by "@" name plus ticked in the list. */
+	function pickedJournals(o) {
+		const rows = (o.journals.rows || []).filter((row) => o.journals.on.has(row.id) && !o.journals.picked.has(row.id));
+		return [...o.journals.picked.values(), ...rows];
+	}
+	function journalCount(o) {
+		return pickedJournals(o).length;
 	}
 	/** Ticked authors: found by name plus ticked in the list. */
 	function authorCount(o) {
@@ -1761,10 +1816,11 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 				if (value) value.textContent = facetValue(kind);
 			}
 		}
+		syncPickHint();
 	}
 	function facetValue(kind) {
 		const facet = state.options[kind];
-		const size = kind === "authors" ? authorCount(state.options) : facet.on.size;
+		const size = kind === "authors" ? authorCount(state.options) : journalCount(state.options);
 		return size ? `${size} chosen` : "all";
 	}
 	function facetHtml(kind) {
@@ -1773,7 +1829,13 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		let body;
 		if (facet.loading) body = `<div class="wait"><span class="dot busy"></span>${kind === "journals" ? "Journals" : "Authors"} for your keywords ...</div>`;
 		else if (facet.error) body = `<div class="wait bad">${esc(facet.error)}</div>`;
-		else body = (facet.rows || []).map((row) => `<label><input type="checkbox" data-pick="${kind}" value="${esc(row.id)}" ${facet.on.has(row.id) ? "checked" : ""}>${kind === "authors" ? authorNameHtml(row) : `<span>${esc(row.name)}</span>`}<small${kind === "authors" && authorPlace(row) ? ` title="${esc(authorPlace(row))}"` : ""}>${kind === "authors" && authorPlace(row) ? `${esc(authorPlace(row))} · ` : ""}${row.works} paper${row.works === 1 ? "" : "s"}</small></label>`).join("");
+		else body = (facet.rows || []).filter((row) => !(facet.picked && facet.picked.has(row.id))).map((row) => `<label><input type="checkbox" data-pick="${kind}" value="${esc(row.id)}" ${facet.on.has(row.id) ? "checked" : ""}>${kind === "authors" ? authorNameHtml(row) : `<span>${esc(row.name)}</span>`}<small${kind === "authors" && authorPlace(row) ? ` title="${esc(authorPlace(row))}"` : ""}>${kind === "authors" && authorPlace(row) ? `${esc(authorPlace(row))} · ` : ""}${row.works} paper${row.works === 1 ? "" : "s"}</small></label>`).join("");
+		if (kind === "journals") {
+			// Journals picked by "@" stay listed on top (untick to drop them).
+			const o = state.options.journals;
+			const picked = [...o.picked.values()].map((row) => `<label><input type="checkbox" data-jmatch="${esc(row.id)}" checked><span>${esc(row.name)}</span><small title="${esc(row.hint || "")}">${esc(row.hint || "")}</small></label>`).join("");
+			body = picked + ($("input").value.trim() ? body : "");
+		}
 		if (kind === "authors") {
 			const o = state.options.authors;
 			// One scope for every ticked author (found by name or in the
@@ -1821,7 +1883,7 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 				"The model adds one synonym per keyword block; check and edit the blocks here", shown ? "click" : "", shown ? `data-synfold="1" role="button" aria-expanded="${o.syn.open}"` : "");
 		};
 		// A list row opens on a click anywhere in the row.
-		const facetRow = (key, name, title) => text || key === "authors"
+		const facetRow = (key, name, title) => text || key === "authors" || (key === "journals" && o.journals.picked.size)
 			? `${row(key, name, `<span class="val">${esc(facetValue(key))}</span><span class="more" aria-hidden="true">${o[key].open ? "▾" : "›"}</span>`, title, "click", `data-open="${key}" role="button" aria-expanded="${o[key].open}"`)}${facetHtml(key)}`
 			: row(key, name, '<span class="val">all</span>', "Type your request first: the list comes from its keywords", "off");
 		return [
@@ -1877,7 +1939,8 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		if (o.code) add("code", "Code");
 		if (o.perSource !== PER_SOURCE_DEFAULT) add("perSource", `${o.perSource} per source`);
 		if (o.minCites !== null) add("minCites", `≥ ${o.minCites} citations`);
-		if (o.journals.on.size) add("journals", `Journals: ${o.journals.on.size}`);
+		const journals = pickedJournals(o);
+		if (journals.length) add("journals", journals.length === 1 ? journals[0].name : `Journals: ${journals.length}`);
 		const authors = pickedAuthors(o);
 		if (authors.length) add("authors", `${authors.length === 1 ? authors[0].name : `Authors: ${authors.length}`}${o.authors.first ? ", first author" : ""}${o.authors.scope === "all" || !$("input").value.trim() ? " (all their work)" : ""}`);
 		return pills.join("");
@@ -1885,11 +1948,12 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 	/** What the menu adds to the request answer. */
 	function optionsPayload() {
 		const o = state.options;
-		const facet = (f) => (f.rows && f.on.size ? { rows: f.rows, on: [...f.on] } : undefined);
+		const journals = pickedJournals(o);
+		const journalRows = [...o.journals.picked.values()].map((row) => ({ id: row.id, name: row.name, works: row.works ?? 0 })).concat((o.journals.rows || []).filter((row) => !o.journals.picked.has(row.id)));
 		const options = {
 			perSource: o.perSource,
 			minCites: o.minCites,
-			...(facet(o.journals) ? { journals: facet(o.journals) } : {}),
+			...(journals.length ? { journals: { rows: journalRows, on: journals.map((row) => row.id) } } : {}),
 			...(authorCount(o) ? { pickedAuthors: pickedAuthors(o), authorScope: $("input").value.trim() ? o.authors.scope : "all", ...(o.authors.first ? { firstAuthor: true } : {}) } : {}),
 		};
 		const lines = o.synonyms && o.syn.lines && o.syn.key === $("input").value.trim() ? o.syn.lines.filter(Boolean) : [];
@@ -1976,6 +2040,12 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 			if (pick.checked) set.add(pick.value); else set.delete(pick.value);
 			// The author scope appears or goes with the first / last tick.
 			renderOptions(pick.dataset.pick === "authors");
+			return;
+		}
+		const jmatch = event.target.closest("[data-jmatch]");
+		if (jmatch) {
+			if (!jmatch.checked) o.journals.picked.delete(jmatch.dataset.jmatch);
+			renderOptions(true);
 			return;
 		}
 		const match = event.target.closest("[data-match]");
@@ -2069,7 +2139,7 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 			if (key === "synonyms" || key === "code") o[key] = false;
 			else if (key === "perSource") o.perSource = PER_SOURCE_DEFAULT;
 			else if (key === "minCites") o.minCites = null;
-			else if (key === "journals") o.journals.on.clear();
+			else if (key === "journals") { o.journals.on.clear(); o.journals.picked.clear(); }
 			else if (key === "authors") { o.authors.on.clear(); o.authors.picked.clear(); o.authors.first = false; }
 			renderOptions(true);
 			return;
@@ -2088,12 +2158,14 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 	document.addEventListener("keydown", (event) => { if (event.key === "Escape" && menuOpen() && !document.querySelector("dialog[open]")) setMenu(false); });
 	renderOptions(false);
 
-	/* ---------------- "@" author mentions in the request box ---------------- */
+	/* ---------------- "@" author and journal mentions in the request box ---------------- */
 	// Typing "@" plus a name in the request box opens a list of OpenAlex
-	// authors under the box. A pick removes "@name" from the text and ticks
-	// the author exactly as the "+" menu does (same picked set, same pill),
-	// so the box keeps only the request. A name typed without a pick is
-	// resolved on Search: one match is taken, several open the list.
+	// authors and journals under the box. A pick removes "@name" from the
+	// text and ticks the author or journal exactly as the "+" menu does
+	// (same picked set, same pill), so the box keeps only the request. An
+	// author row carries an "i" for the author window. A name typed without
+	// a pick is resolved on Search: one match (or one exact name) is taken,
+	// several open the list.
 	const mention = { open: false, token: null, matches: [], active: 0, loading: false, timer: null, seq: 0, note: "" };
 	function mentionAllowed() {
 		return !state.chatMenu && !state.dropMode && state.dialog && (state.dialog.step === "start" || state.dialog.step === "topic");
@@ -2116,9 +2188,14 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		return out.filter((t) => t.name);
 	}
 	function mentionHtml() {
-		const rows = mention.matches.map((match, i) => `<div class="mrow${i === mention.active ? " on" : ""}" role="option" data-mention="${i}" aria-selected="${i === mention.active}"><span class="mname">${esc(match.name)}</span><small title="${esc(authorPlace(match) || match.hint || "")}">${esc(authorPlace(match) || match.hint || "")}</small></div>`).join("");
+		const rows = mention.matches.map((match, i) => {
+			const journal = match.kind === "journal";
+			const place = journal ? match.hint || "" : authorPlace(match) || match.hint || "";
+			const info = journal ? "" : `<button type="button" class="minfo" data-minfo="${i}" title="About ${esc(match.name)}" aria-label="About ${esc(match.name)}">${ICON_INFO}</button>`;
+			return `<div class="mrow${i === mention.active ? " on" : ""}" role="option" data-mention="${i}" aria-selected="${i === mention.active}" title="${journal ? "Journal" : "Author"}">${optionIcon(journal ? "journals" : "authors")}<span class="mname" title="${esc(match.name)}">${esc(match.name)}</span><small title="${esc(place)}">${esc(place)}</small>${info}</div>`;
+		}).join("");
 		const wait = mention.loading ? '<div class="wait"><span class="dot busy"></span>Looking up ...</div>' : "";
-		const empty = !mention.loading && !mention.matches.length ? `<div class="wait">${esc(mention.note || "No author found")}</div>` : "";
+		const empty = !mention.loading && !mention.matches.length ? `<div class="wait">${esc(mention.note || "No author or journal found")}</div>` : "";
 		return rows + wait + empty;
 	}
 	function showMention() {
@@ -2138,7 +2215,9 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 		mention.loading = true;
 		showMention();
 		let matches = [];
-		try { matches = (await post(BASE + "/api/search/author-lookup", { q: name })).matches || []; } catch { matches = []; }
+		const lookup = (kind) => post(`${BASE}/api/search/${kind}-lookup`, { q: name }).then((reply) => (reply.matches || []).map((match) => ({ ...match, kind })), () => []);
+		const [authors, journals] = await Promise.all([lookup("author"), lookup("journal")]);
+		matches = [...authors, ...journals];
 		if (seq !== mention.seq) return null;
 		Object.assign(mention, { matches, active: 0, loading: false, note: "" });
 		showMention();
@@ -2153,10 +2232,12 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 			input.value = joined ? `${joined} ` : "";
 			input.setSelectionRange(input.value.length, input.value.length);
 		}
-		state.options.authors.picked.set(match.id, { id: match.id, name: match.name, hint: match.hint || "", ...(match.institution ? { institution: match.institution } : {}), ...(match.works !== undefined ? { works: match.works } : {}) });
+		if (match.kind === "journal") state.options.journals.picked.set(match.id, { id: match.id, name: match.name, hint: match.hint || "", ...(match.works !== undefined ? { works: match.works } : {}) });
+		else state.options.authors.picked.set(match.id, { id: match.id, name: match.name, hint: match.hint || "", ...(match.institution ? { institution: match.institution } : {}), ...(match.works !== undefined ? { works: match.works } : {}) });
 		closeMention();
 		staleFacets();
 		renderOptions(true);
+		flashPick(match.kind === "journal" ? "journals" : "authors");
 		input.focus();
 	}
 	$("input").addEventListener("input", () => {
@@ -2198,12 +2279,21 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 	});
 	$("mention").addEventListener("pointerdown", (event) => {
 		// pointerdown, not click: the box keeps its focus and caret.
+		const info = event.target.closest("[data-minfo]");
+		if (info) {
+			// The author window; the list stays open for the pick.
+			event.preventDefault();
+			event.stopPropagation();
+			const match = mention.matches[Number(info.dataset.minfo)];
+			if (match) showAuthorInfo({ id: match.id, name: match.name });
+			return;
+		}
 		const row = event.target.closest("[data-mention]");
 		if (!row) return;
 		event.preventDefault();
 		pickMention(mention.matches[Number(row.dataset.mention)]);
 	});
-	document.addEventListener("click", (event) => { if (mention.open && !event.target.closest("#mention") && event.target !== $("input")) closeMention(); });
+	document.addEventListener("click", (event) => { if (mention.open && !event.target.closest("#mention") && !event.target.closest("dialog") && event.target !== $("input")) closeMention(); });
 	/** On Search: resolve "@name" left in the text. Returns true when the
 	 * text is clean (nothing to resolve or all resolved). A name with
 	 * several matches opens the list; with none, a two-word name followed
@@ -2221,9 +2311,10 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 				if (matches === null) return false;
 				used = { start: token.start, end: token.start + 1 + token.name.indexOf(words[1]) + words[1].length, name };
 			}
-			if (matches.length === 1) { pickMention(matches[0], used); continue; }
+			const exact = matches.filter((match) => match.name.toLowerCase() === used.name.trim().toLowerCase());
+			if (matches.length === 1 || exact.length === 1) { pickMention(matches.length === 1 ? matches[0] : exact[0], used); continue; }
 			mention.token = used;
-			if (!matches.length) mention.note = `No author found for “${token.name}”`;
+			if (!matches.length) mention.note = `No author or journal found for “${token.name}”`;
 			showMention();
 			$("input").focus();
 			return false;
@@ -2808,7 +2899,10 @@ ${folder ? `<p class="folderline">${ICON_FOLDER_SMALL}<b title="${esc(folder.car
 			answer({ text: "", ...collect(currentQuestion()), ...optionsPayload() });
 			return;
 		}
-		if (!text) return;
+		if (!text) {
+			if (!state.chatMenu && journalCount(state.options) > 0) toast("Add search words or an author: the journal narrows a search.");
+			return;
+		}
 		// Under the synonym drop-down the box still holds the request: the
 		// same text searches with the edited blocks, a changed text asks for
 		// new blocks.
