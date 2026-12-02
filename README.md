@@ -66,7 +66,7 @@ No account, no telemetry. Search terms and paper identifiers go to the public sc
 
 If the package supports your work, please cite it:
 
-> Lindenberger, F. (2026). *pi-literature-review* (Version 0.5.0) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.22954995
+> Lindenberger, F. (2026). *pi-literature-review* (Version 0.5.1) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.22954995
 
 The DOI always resolves to the latest version. BibTeX and other formats: [`CITATION.cff`](CITATION.cff) or "Cite this repository" in the sidebar of this page.
 

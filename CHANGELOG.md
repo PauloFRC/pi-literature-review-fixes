@@ -6,6 +6,11 @@ All notable changes to this package are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-02
+
+Search by journal and by lists of DOIs, and a fix for libraries with a
+PDF folder inside another PDF folder.
+
 ### Added
 
 - Search: "@" in the request box finds journals as well as authors; a
@@ -488,7 +493,8 @@ in the Pi coding agent.
   per-paper summaries, detail questions and an optional review synthesis.
 - Command line for all three stages without Pi.
 
-[Unreleased]: https://github.com/flindenberger/pi-literature-review/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/flindenberger/pi-literature-review/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/flindenberger/pi-literature-review/releases/tag/v0.5.1
 [0.5.0]: https://github.com/flindenberger/pi-literature-review/releases/tag/v0.5.0
 [0.4.2]: https://github.com/flindenberger/pi-literature-review/releases/tag/v0.4.2
 [0.4.1]: https://github.com/flindenberger/pi-literature-review/releases/tag/v0.4.1
