@@ -71,7 +71,7 @@
     }
   },
   "dependencies": {
-    "fast-xml-parser": "^5.12.0",
+    "fast-xml-parser": "^5.12.1",
     "unpdf": "1.8.0"
   },
   "devDependencies": {
