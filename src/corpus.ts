@@ -200,10 +200,18 @@ export function libraryFiles(root: string, options: LibrarySourceOptions = {}): 
 	const files: string[] = [];
 	const dirs: string[] = [];
 	const truncated: string[] = [];
+	// A configured folder inside another configured folder is walked twice;
+	// each file path is taken once (a second sighting is not a copy).
+	const taken = new Set<string>();
 	const add = (dir: string, found: string[]) => {
 		if (!found.length) return;
 		dirs.push(dir);
-		files.push(...found);
+		for (const file of found) {
+			const key = resolve(file);
+			if (taken.has(key)) continue;
+			taken.add(key);
+			files.push(file);
+		}
 	};
 	const ignored = new Set(options.ignored ?? ignoredFolders());
 	const folders = options.folders ?? pdfFolders();

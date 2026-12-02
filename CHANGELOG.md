@@ -25,6 +25,8 @@ All notable changes to this package are listed here. The format follows
 - Search: when the configured model could not be reached, the request
   stopped at a keyword-block question; it is now searched word by word at
   once, as without a model.
+- Library: a PDF folder configured inside another PDF folder no longer
+  lists every paper twice.
 
 ## [0.5.0] - 2026-11-30
 

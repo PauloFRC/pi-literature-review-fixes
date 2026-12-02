@@ -105,6 +105,13 @@ assert.ok(neutral.length > 2);
 assert.deepEqual(libraryFiles(root, { cwd: papers, folders: [papers] }).files.sort(), neutral);
 assert.deepEqual(libraryFiles(root, { cwd: join(papers, "Rivers"), folders: [papers] }).files.sort(), neutral);
 assert.deepEqual(libraryFiles(root, { cwd: legacy, folders: [] }).dirs, [inboxDir(root)]);
+// A configured folder inside another configured folder: each PDF once,
+// not twice (the second sighting would show as a copy of itself).
+{
+	const nested = libraryFiles(root, { cwd: join(tmp, "elsewhere"), folders: [papers, join(papers, "Rivers")] });
+	assert.deepEqual(nested.files.sort(), neutral);
+	assert.equal(matchLibrary(root, () => {}, { cwd: join(tmp, "elsewhere"), folders: [papers, join(papers, "Rivers")] }).shadowed?.length ?? 0, 0);
+}
 addPdfFolder(join(legacy, "lit-selection"));
 assert.ok(libraryFiles(root, { cwd: legacy, folders: [] }).dirs.includes(join(legacy, "lit-selection")));
 
