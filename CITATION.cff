@@ -54,6 +54,9 @@ identifiers:
   - type: doi
     value: "10.5281/zenodo.24692527"
     description: "Version DOI for v0.5.0"
+  - type: doi
+    value: "10.5281/zenodo.24745066"
+    description: "Version DOI for v0.5.1"
 keywords:
   - literature review
   - systematic review
